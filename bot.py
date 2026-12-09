@@ -1120,10 +1120,23 @@ def handle_text_messages(message: types.Message):
             bot.send_message(message.chat.id, "⚠️ Укажите краткое название/назначение служебной записки (от 2 символов):")
             return
         data["purpose"] = text
+        user_states[user_id] = {"step": "waiting_memo_target_date", "data": data}
+        bot.send_message(
+            message.chat.id,
+            "📅 <b>Шаг 2 из 3: На какую дату служебная записка?</b>\n\n"
+            "Укажите дату, на которую составляется служебная записка (пойдёт в столбец <b>«на Дата»</b> таблицы).\n"
+            "<i>Например: <code>15.12.2026</code> (или отправьте <code>-</code>, если дата не требуется)</i>",
+            reply_markup=keyboards.get_cancel_keyboard()
+        )
+        return
+
+    # Шаг 2 создания служебной записки (пустой шаблон): На какую дату
+    elif step == "waiting_memo_target_date":
+        data["target_date"] = "" if text == "-" else text
         user_states[user_id] = {"step": "waiting_memo_body", "data": data}
         bot.send_message(
             message.chat.id,
-            "📝 <b>Шаг 2 из 2: Основной текст служебной записки</b>\n\n"
+            "📝 <b>Шаг 3 из 3: Основной текст служебной записки</b>\n\n"
             "Напишите текст служебной записки одним сообщением — бот вставит его в фирменный бланк "
             "сразу после обращения <i>«Уважаемый Роман Анатольевич!»</i>, присвоит следующий номер из таблицы, "
             "загрузит файл на Google Диск и добавит ссылку в таблицу:",
@@ -1131,7 +1144,7 @@ def handle_text_messages(message: types.Message):
         )
         return
 
-    # Шаг 2 создания служебной записки (пустой шаблон): Основной текст
+    # Шаг 3 создания служебной записки (пустой шаблон): Основной текст
     elif step == "waiting_memo_body":
         if len(text) < 3:
             bot.send_message(message.chat.id, "⚠️ Текст служебной записки слишком короткий. Введите подробнее:")
@@ -1144,6 +1157,7 @@ def handle_text_messages(message: types.Message):
         is_admin = sender_role in ADMIN_ROLES
 
         purpose = data.get("purpose", "Служебная записка")
+        target_date = data.get("target_date", "")
         user_states.pop(user_id, None)
 
         wait_msg = bot.send_message(
@@ -1155,6 +1169,7 @@ def handle_text_messages(message: types.Message):
             import io
             result = memos.create_and_sync_empty_memo(
                 purpose=purpose,
+                target_date=target_date,
                 body_text=text,
                 sender_first_name=sender_first_name,
                 sender_last_name=sender_last_name,
@@ -1179,10 +1194,12 @@ def handle_text_messages(message: types.Message):
                     f"⚠️ <i>Документ создан локально, но не синхронизирован с Google ({err_note}).</i>"
                 )
 
+            target_date_line = f"🗓 <b>На дату:</b> {target_date}\n" if target_date else ""
             caption = (
                 f"✅ <b>Служебная записка{num_part} готова!</b>\n\n"
                 f"📌 <b>На что:</b> {purpose}\n"
-                f"📅 <b>Дата:</b> {result['date_str']}\n"
+                f"📅 <b>От даты:</b> {result['date_str']}\n"
+                f"{target_date_line}"
                 f"{sync_info}"
             )
 
@@ -1201,7 +1218,8 @@ def handle_text_messages(message: types.Message):
                 f"📄 <b>Создана новая служебная записка{num_part}</b>\n\n"
                 f"👤 <b>Автор:</b> {creator_full} ({sender_role})\n"
                 f"📌 <b>На что:</b> {purpose}\n"
-                f"📅 <b>Дата:</b> {result['date_str']}\n"
+                f"📅 <b>От даты:</b> {result['date_str']}\n"
+                f"{target_date_line}"
                 f"{sync_info}"
             )
             for ch in chairmen:
@@ -1680,7 +1698,7 @@ def handle_callbacks(call: types.CallbackQuery):
             bot.send_message(
                 call.message.chat.id,
                 "📄 <b>Служебная записка (пустой шаблон)</b>\n\n"
-                "📌 <b>Шаг 1 из 2: На что служебная записка?</b>\n"
+                "📌 <b>Шаг 1 из 3: На что служебная записка?</b>\n"
                 "Напишите краткую тему/назначение — она пойдёт в столбец <b>«На что»</b> Google Таблицы и в название файла.\n"
                 "<i>Например: Собрание ивента, Согласование мероприятия</i>",
                 reply_markup=keyboards.get_cancel_keyboard()

@@ -3,7 +3,7 @@
  * с таблицей учёта служебных записок и папкой на Google Диске.
  *
  * Структура таблицы (1-й лист):
- *   A: номер | B: На что | C: Дата | D: кабинет | E: ссылка
+ *   A: номер | B: На что | C: от Дата | D: на Дата | E: кабинет | F: ссылка
  *
  * Инструкция по установке:
  * 1. Откройте таблицу Google Sheets -> Расширения -> Apps Script.
@@ -70,6 +70,7 @@ function doPost(e) {
       const number = data.number || getNextMemoNumber(sheet);
       const purpose = data.purpose || "";
       const dateStr = data.date || Utilities.formatDate(new Date(), "Europe/Moscow", "dd.MM.yyyy");
+      const targetDate = data.target_date || "";
       const room = data.room || "";
       const filename = data.filename || ("Служебная_записка_" + number + ".docx");
       const fileBase64 = data.file_base64 || "";
@@ -92,8 +93,8 @@ function doPost(e) {
       } catch (shareErr) {}
       const fileUrl = file.getUrl();
 
-      // Столбцы: номер | На что | Дата | кабинет | ссылка
-      sheet.appendRow([number, purpose, dateStr, room, fileUrl]);
+      // Столбцы: номер | На что | от Дата | на Дата | кабинет | ссылка
+      sheet.appendRow([number, purpose, dateStr, targetDate, room, fileUrl]);
 
       return jsonResponse({
         ok: true,

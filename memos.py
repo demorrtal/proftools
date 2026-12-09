@@ -195,6 +195,7 @@ def upload_memo_and_log(
     number: int | str,
     purpose: str,
     date_str: str,
+    target_date: str,
     room: str,
     filename: str,
     doc_bytes: bytes,
@@ -208,6 +209,7 @@ def upload_memo_and_log(
             "number": number,
             "purpose": purpose,
             "date": date_str,
+            "target_date": target_date,
             "room": room,
             "filename": filename,
             "file_base64": base64.b64encode(doc_bytes).decode("ascii"),
@@ -223,6 +225,7 @@ def upload_memo_and_log(
 
 def create_and_sync_empty_memo(
     purpose: str,
+    target_date: str,
     body_text: str,
     sender_first_name: str,
     sender_last_name: str,
@@ -262,6 +265,7 @@ def create_and_sync_empty_memo(
             number=memo_number,
             purpose=purpose,
             date_str=date_str,
+            target_date=target_date,
             room=room,
             filename=filename,
             doc_bytes=doc_bytes,

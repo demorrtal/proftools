@@ -160,8 +160,17 @@ def get_memo_templates_keyboard() -> types.InlineKeyboardMarkup:
     markup = types.InlineKeyboardMarkup(row_width=1)
     markup.add(
         types.InlineKeyboardButton(text="📄 Пустой шаблон", callback_data="memo:empty"),
-        types.InlineKeyboardButton(text="🏫 Взятие кабинета (скоро)", callback_data="memo:room"),
+        types.InlineKeyboardButton(text="🏫 Бронь кабинета", callback_data="memo:room"),
         types.InlineKeyboardButton(text="📚 Освобождение от учебного процесса (скоро)", callback_data="memo:excuse"),
         types.InlineKeyboardButton(text="❌ Отмена", callback_data="memo:cancel"),
+    )
+    return markup
+
+
+def get_memo_address_keyboard() -> types.InlineKeyboardMarkup:
+    """Быстрый выбор стандартного адреса корпуса для брони кабинета"""
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    markup.add(
+        types.InlineKeyboardButton(text="📍 пр. Энгельса, 23", callback_data="memo_addr:engels23"),
     )
     return markup

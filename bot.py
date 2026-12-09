@@ -337,7 +337,7 @@ def handle_memo_menu(message: types.Message):
         "📝 <b>Создание служебной записки</b>\n\n"
         "Выберите нужный шаблон ниже:\n"
         "• <b>Пустой шаблон</b> — вы сами вводите текст, а бот оформит готовый документ Word (<code>.docx</code>)\n"
-        "• <b>Взятие кабинета</b> — <i>в разработке</i>\n"
+        "• <b>Бронь кабинета</b> — пошаговое заполнение служебки на предоставление доступа к аудитории\n"
         "• <b>Освобождение от учебного процесса</b> — <i>в разработке</i>",
         reply_markup=keyboards.get_memo_templates_keyboard()
     )
@@ -1243,6 +1243,194 @@ def handle_text_messages(message: types.Message):
             )
         return
 
+    # --- Бронь кабинета (пошаговое заполнение) ---
+
+    # Шаг 1 из 6: ФИО полностью (Фамилия Имя Отчество)
+    elif step == "waiting_room_fio":
+        if len(text) < 4:
+            bot.send_message(message.chat.id, "⚠️ Введите полное ФИО (например: <code>Соколенко Олег Андреевич</code>):")
+            return
+        data["fio_full"] = text
+        user_states[user_id] = {"step": "waiting_room_number", "data": data}
+        bot.send_message(
+            message.chat.id,
+            "🏫 <b>Шаг 2 из 6: Номер кабинета / аудитории</b>\n\n"
+            "Укажите номер аудитории (или несколько через запятую) — он пойдёт в текст и в столбец <b>«кабинет»</b> таблицы.\n"
+            "<i>Например: <code>257</code> или <code>110, 255</code></i>",
+            reply_markup=keyboards.get_cancel_keyboard()
+        )
+        return
+
+    # Шаг 2 из 6: Номер кабинета
+    elif step == "waiting_room_number":
+        if len(text) < 1:
+            bot.send_message(message.chat.id, "⚠️ Укажите номер кабинета:")
+            return
+        data["room"] = text
+        user_states[user_id] = {"step": "waiting_room_address", "data": data}
+        bot.send_message(
+            message.chat.id,
+            "📍 <b>Шаг 3 из 6: Адрес корпуса</b>\n\n"
+            "Нажмите кнопку ниже для стандартного адреса или введите другой адрес вручную:",
+            reply_markup=keyboards.get_memo_address_keyboard()
+        )
+        return
+
+    # Шаг 3 из 6: Адрес корпуса (ввод вручную)
+    elif step == "waiting_room_address":
+        if len(text) < 3:
+            bot.send_message(message.chat.id, "⚠️ Укажите корректный адрес корпуса:")
+            return
+        data["address"] = text
+        user_states[user_id] = {"step": "waiting_room_date", "data": data}
+        bot.send_message(
+            message.chat.id,
+            "📅 <b>Шаг 4 из 6: На какую дату бронь?</b>\n\n"
+            "Введите дату, на которую нужен кабинет (пойдёт в текст и в столбец <b>«на Дата»</b> таблицы).\n"
+            "<i>Например: <code>15.12.2026</code></i>",
+            reply_markup=keyboards.get_cancel_keyboard()
+        )
+        return
+
+    # Шаг 4 из 6: Дата бронирования
+    elif step == "waiting_room_date":
+        if len(text) < 4:
+            bot.send_message(message.chat.id, "⚠️ Укажите дату (например: <code>15.12.2026</code>):")
+            return
+        data["target_date"] = text
+        user_states[user_id] = {"step": "waiting_room_time", "data": data}
+        bot.send_message(
+            message.chat.id,
+            "⏰ <b>Шаг 5 из 6: Время бронирования</b>\n\n"
+            "Укажите интервал времени.\n"
+            "<i>Например: <code>17:00-20:00</code> или <code>с 16:30 до 20:00</code></i>",
+            reply_markup=keyboards.get_cancel_keyboard()
+        )
+        return
+
+    # Шаг 5 из 6: Время бронирования
+    elif step == "waiting_room_time":
+        if len(text) < 3:
+            bot.send_message(message.chat.id, "⚠️ Укажите время (например: <code>17:00-20:00</code>):")
+            return
+        data["time_range"] = text
+        user_states[user_id] = {"step": "waiting_room_purpose", "data": data}
+        bot.send_message(
+            message.chat.id,
+            "📌 <b>Шаг 6 из 6: Цель бронирования (На что)</b>\n\n"
+            "Напишите, для чего нужен кабинет — это пойдёт в текст (<i>«Для проведения ...»</i>), "
+            "в столбец <b>«На что»</b> таблицы и в название файла.\n"
+            "<i>Например: <code>собрания ивент-отдела</code> или <code>собрания Лидеров Групп ИСПО</code></i>",
+            reply_markup=keyboards.get_cancel_keyboard()
+        )
+        return
+
+    # Шаг 6 из 6: Цель бронирования -> генерация и отправка
+    elif step == "waiting_room_purpose":
+        if len(text) < 2:
+            bot.send_message(message.chat.id, "⚠️ Опишите цель бронирования подробнее:")
+            return
+
+        user = db.get_user(user_id)
+        sender_first_name = user["first_name"] if user else (message.from_user.first_name or "")
+        sender_last_name = user["last_name"] if user else (message.from_user.last_name or "")
+        sender_role = user["role"] if user else ""
+        is_admin = sender_role in ADMIN_ROLES
+
+        fio_full = data.get("fio_full", f"{sender_last_name} {sender_first_name}".strip())
+        room = data.get("room", "")
+        address = data.get("address", "пр. Энгельса, 23")
+        target_date = data.get("target_date", "")
+        time_range = data.get("time_range", "")
+        purpose = text
+        user_states.pop(user_id, None)
+
+        wait_msg = bot.send_message(
+            message.chat.id,
+            "⏳ <b>Формирую служебную записку на бронь кабинета...</b>\n"
+            "Получаю номер из таблицы и загружаю документ на Google Диск."
+        )
+
+        try:
+            import io
+            result = memos.create_and_sync_room_memo(
+                fio_full=fio_full,
+                room=room,
+                address=address,
+                target_date=target_date,
+                time_range=time_range,
+                purpose=purpose,
+                sender_first_name=sender_first_name,
+                sender_last_name=sender_last_name,
+                sender_role=sender_role,
+            )
+
+            try:
+                bot.delete_message(message.chat.id, wait_msg.message_id)
+            except Exception:
+                pass
+
+            num_part = f" №{result['memo_number']}" if result["memo_number"] is not None else ""
+            if result["google_synced"] and result["file_url"]:
+                sync_info = (
+                    f"📊 <b>Записано в Google Таблицу</b> (номер: <code>{result['memo_number']}</code>)\n"
+                    f"🔗 <b>Google Диск:</b> {result['file_url']}"
+                )
+            else:
+                err_note = result.get("google_error") or "Google Apps Script не подключён"
+                sync_info = (
+                    f"⚠️ <i>Документ создан локально, но не синхронизирован с Google ({err_note}).</i>"
+                )
+
+            caption = (
+                f"✅ <b>Служебная записка{num_part} (бронь кабинета) готова!</b>\n\n"
+                f"🏫 <b>Кабинет:</b> {room} ({address})\n"
+                f"📌 <b>На что:</b> {purpose}\n"
+                f"📅 <b>От даты:</b> {result['date_str']}\n"
+                f"🗓 <b>На дату:</b> {target_date} ({memos.format_time_range(time_range)})\n"
+                f"{sync_info}"
+            )
+
+            doc_buf = io.BytesIO(result["doc_bytes"])
+            bot.send_document(
+                chat_id=message.chat.id,
+                document=(result["filename"], doc_buf),
+                caption=caption,
+                reply_markup=keyboards.get_main_menu(is_admin, sender_role),
+            )
+
+            # Отправляем копию Председателю (если создал не сам Председатель)
+            chairmen = db.get_users_by_role("Председатель")
+            chairman_caption = (
+                f"📄 <b>Создана новая служебная записка{num_part} (бронь кабинета)</b>\n\n"
+                f"👤 <b>Автор:</b> {fio_full} ({sender_role})\n"
+                f"🏫 <b>Кабинет:</b> {room} ({address})\n"
+                f"📌 <b>На что:</b> {purpose}\n"
+                f"📅 <b>От даты:</b> {result['date_str']}\n"
+                f"🗓 <b>На дату:</b> {target_date} ({memos.format_time_range(time_range)})\n"
+                f"{sync_info}"
+            )
+            for ch in chairmen:
+                if ch["user_id"] == user_id:
+                    continue
+                try:
+                    ch_buf = io.BytesIO(result["doc_bytes"])
+                    bot.send_document(
+                        chat_id=ch["user_id"],
+                        document=(result["filename"], ch_buf),
+                        caption=chairman_caption,
+                    )
+                except Exception as ch_err:
+                    logger.warning(f"Не удалось отправить копию служебки Председателю {ch['user_id']}: {ch_err}")
+        except Exception as e:
+            logger.error(f"Ошибка генерации служебной записки на бронь кабинета: {e}", exc_info=True)
+            bot.send_message(
+                message.chat.id,
+                f"⚠️ Не удалось сформировать документ: {e}",
+                reply_markup=keyboards.get_main_menu(is_admin, sender_role),
+            )
+        return
+
 # ==========================================
 # 6. ИНЛАЙН КНОПКИ (CALLBACKS)
 # ==========================================
@@ -1669,11 +1857,25 @@ def handle_callbacks(call: types.CallbackQuery):
             return
 
         if memo_type == "room":
-            bot.answer_callback_query(
-                call.id,
-                "🚧 Шаблон «Взятие кабинета» пока в разработке.",
-                show_alert=True
+            user = db.get_user(user_id)
+            if not user:
+                bot.answer_callback_query(call.id, "Сначала зарегистрируйтесь через /start.", show_alert=True)
+                return
+
+            user_states[user_id] = {"step": "waiting_room_fio", "data": {"template": "room"}}
+            try:
+                bot.delete_message(call.message.chat.id, call.message.message_id)
+            except Exception:
+                pass
+            bot.send_message(
+                call.message.chat.id,
+                "🏫 <b>Служебная записка — Бронь кабинета</b>\n\n"
+                "👤 <b>Шаг 1 из 6: Ваше ФИО полностью</b>\n"
+                "Введите <b>Фамилию Имя Отчество</b> (для текста <i>«Я, ...»</i> и подписи).\n"
+                "<i>Например: <code>Соколенко Олег Андреевич</code></i>",
+                reply_markup=keyboards.get_cancel_keyboard()
             )
+            bot.answer_callback_query(call.id)
             return
 
         if memo_type == "excuse":
@@ -1705,6 +1907,34 @@ def handle_callbacks(call: types.CallbackQuery):
             )
             bot.answer_callback_query(call.id)
             return
+
+    # Быстрый выбор адреса корпуса для брони кабинета
+    if data_str.startswith("memo_addr:"):
+        state_info = user_states.get(user_id)
+        if not state_info or state_info.get("step") != "waiting_room_address":
+            bot.answer_callback_query(call.id, "Заполнение служебной записки не активно.")
+            return
+
+        addr_code = data_str.split(":", 1)[1]
+        address = "пр. Энгельса, 23" if addr_code == "engels23" else addr_code
+        state_info["data"]["address"] = address
+        state_info["step"] = "waiting_room_date"
+
+        try:
+            bot.delete_message(call.message.chat.id, call.message.message_id)
+        except Exception:
+            pass
+
+        bot.send_message(
+            call.message.chat.id,
+            f"📍 Адрес: <b>{address}</b>\n\n"
+            "📅 <b>Шаг 4 из 6: На какую дату бронь?</b>\n\n"
+            "Введите дату, на которую нужен кабинет (пойдёт в текст и в столбец <b>«на Дата»</b> таблицы).\n"
+            "<i>Например: <code>15.12.2026</code></i>",
+            reply_markup=keyboards.get_cancel_keyboard()
+        )
+        bot.answer_callback_query(call.id)
+        return
 
 # ==========================================
 # ТОЧКА ВХОДА

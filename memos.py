@@ -50,6 +50,63 @@ def format_signature_name(first_name: str, last_name: str) -> str:
     return (f"{first_name} {last_name}").strip() or "________________"
 
 
+def format_signature_from_full_fio(fio_full: str, fallback_first: str = "", fallback_last: str = "") -> str:
+    """Форматирует полное ФИО 'Фамилия Имя Отчество' в 'И. О. Фамилия'."""
+    parts = [p.strip() for p in (fio_full or "").split() if p.strip()]
+    if len(parts) >= 3:
+        last_name, first_name, patronymic = parts[0], parts[1], parts[2]
+        return f"{first_name[0].upper()}. {patronymic[0].upper()}. {last_name}"
+    if len(parts) == 2:
+        last_name, first_name = parts[0], parts[1]
+        return f"{first_name[0].upper()}. {last_name}"
+    return format_signature_name(fallback_first, fallback_last)
+
+
+def format_time_range(raw_time: str) -> str:
+    """Приводит время вида '17:00-20:00' или '17:00 - 20:00' к виду 'с 17:00 до 20:00'."""
+    t = raw_time.strip()
+    m = re.match(r"^(\d{1,2}[:.]\d{2})\s*[-–—]\s*(\d{1,2}[:.]\d{2})$", t)
+    if m:
+        t1 = m.group(1).replace(".", ":")
+        t2 = m.group(2).replace(".", ":")
+        return f"с {t1} до {t2}"
+    if t.lower().startswith("с "):
+        return t
+    return t
+
+
+def build_room_memo_body(
+    fio_full: str,
+    room: str,
+    address: str,
+    target_date: str,
+    time_range: str,
+    purpose: str,
+) -> str:
+    """Формирует текст служебной записки на бронь кабинета по образцу ПРОФ.ИСПО."""
+    room_clean = room.strip()
+    is_multiple = ("," in room_clean) or (" и " in room_clean.lower())
+    room_phrase = f"к аудиториям {room_clean}" if is_multiple else f"к аудитории {room_clean}"
+
+    time_formatted = format_time_range(time_range)
+
+    purpose_clean = purpose.strip().rstrip(".")
+    p_low = purpose_clean.lower()
+    if p_low.startswith("для "):
+        purpose_sentence = purpose_clean[0].upper() + purpose_clean[1:]
+    elif p_low.startswith("проведения "):
+        purpose_sentence = f"Для {purpose_clean}"
+    else:
+        purpose_sentence = f"Для проведения {purpose_clean}"
+
+    return (
+        f"Я, {fio_full.strip()}, прошу предоставить доступ {room_phrase} "
+        f"в корпусе по адресу: {address.strip()} на {target_date.strip()} {time_formatted}. "
+        f"{purpose_sentence}. Обязуюсь взять на себя все обязательства по сохранению "
+        f"чистоты и целостности аудитории."
+    )
+
+
 def sanitize_filename(name: str, max_len: int = 60) -> str:
     """Очищает название файла от недопустимых символов."""
     cleaned = re.sub(r'[\\/:*?"<>|\r\n]+', " ", name).strip()
@@ -104,6 +161,7 @@ def generate_memo_from_blank(
     sender_first_name: str,
     sender_last_name: str,
     sender_role: str,
+    signature_override: str | None = None,
 ) -> bytes:
     """
     Заполняет фирменный бланк templates/blank_memo.docx, сохраняя всё оформление
@@ -116,7 +174,7 @@ def generate_memo_from_blank(
 
     num_display = str(memo_number) if memo_number is not None else "___"
     official_role = format_official_role(sender_role)
-    signature_name = format_signature_name(sender_first_name, sender_last_name)
+    signature_name = signature_override or format_signature_name(sender_first_name, sender_last_name)
 
     body_lines = [line.strip() for line in body_text.splitlines() if line.strip()]
     if not body_lines:
@@ -284,4 +342,82 @@ def create_and_sync_empty_memo(
         "file_url": file_url,
         "google_synced": google_synced,
         "google_error": sync_error,
+    }
+
+
+def create_and_sync_room_memo(
+    fio_full: str,
+    room: str,
+    address: str,
+    target_date: str,
+    time_range: str,
+    purpose: str,
+    sender_first_name: str,
+    sender_last_name: str,
+    sender_role: str,
+) -> dict:
+    """
+    Полный цикл создания служебной записки на бронь кабинета:
+    1. Получает следующий номер из Google Таблицы.
+    2. Формирует текст по шаблону и заполняет фирменный бланк.
+    3. Загружает файл на Google Диск и записывает строку (включая кабинет и на Дата) в таблицу.
+    """
+    date_str = datetime.now().strftime("%d.%m.%Y")
+    memo_number, num_err = get_next_memo_number()
+
+    body_text = build_room_memo_body(
+        fio_full=fio_full,
+        room=room,
+        address=address,
+        target_date=target_date,
+        time_range=time_range,
+        purpose=purpose,
+    )
+    signature_name = format_signature_from_full_fio(fio_full, sender_first_name, sender_last_name)
+
+    doc_bytes = generate_memo_from_blank(
+        memo_number=memo_number,
+        date_str=date_str,
+        body_text=body_text,
+        sender_first_name=sender_first_name,
+        sender_last_name=sender_last_name,
+        sender_role=sender_role,
+        signature_override=signature_name,
+    )
+
+    safe_purpose = sanitize_filename(purpose)
+    if memo_number is not None:
+        filename = f"_{safe_purpose} {memo_number}.docx"
+    else:
+        filename = f"_{safe_purpose}_{date_str}.docx"
+
+    file_url = None
+    sync_error = num_err
+    google_synced = False
+
+    if MEMO_SCRIPT_URL and memo_number is not None:
+        file_url, upload_err = upload_memo_and_log(
+            number=memo_number,
+            purpose=purpose,
+            date_str=date_str,
+            target_date=target_date,
+            room=room,
+            filename=filename,
+            doc_bytes=doc_bytes,
+        )
+        if file_url:
+            google_synced = True
+            sync_error = None
+        else:
+            sync_error = upload_err
+
+    return {
+        "filename": filename,
+        "doc_bytes": doc_bytes,
+        "memo_number": memo_number,
+        "date_str": date_str,
+        "file_url": file_url,
+        "google_synced": google_synced,
+        "google_error": sync_error,
+        "body_text": body_text,
     }

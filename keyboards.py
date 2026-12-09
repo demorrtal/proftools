@@ -7,16 +7,18 @@ def get_main_menu(is_admin: bool = False, role: str = "") -> types.ReplyKeyboard
     if is_admin:
         markup.row(types.KeyboardButton("➕ Новая задача"), types.KeyboardButton("📋 Список задач"))
         markup.row(types.KeyboardButton("📢 Собрание"), types.KeyboardButton("📌 Мои задачи"))
-        markup.row(types.KeyboardButton("✅ Выполненные задачи"), types.KeyboardButton("🧹 График уборки"))
-        markup.row(types.KeyboardButton("📊 План работы профбюро"), types.KeyboardButton("👤 Мой профиль"))
-        markup.row(types.KeyboardButton("👥 Список команды"), types.KeyboardButton("🗑️ Снять с должности"))
-        markup.row(types.KeyboardButton("📌 Тема в группе (ВСЕ)"), types.KeyboardButton("➕ Добавить в группу"))
-    elif can_lead:
-        markup.row(types.KeyboardButton("📢 Собрание"), types.KeyboardButton("📌 Мои задачи"))
+        markup.row(types.KeyboardButton("📝 Служебная записка"), types.KeyboardButton("✅ Выполненные задачи"))
         markup.row(types.KeyboardButton("🧹 График уборки"), types.KeyboardButton("📊 План работы профбюро"))
         markup.row(types.KeyboardButton("👤 Мой профиль"), types.KeyboardButton("👥 Список команды"))
+        markup.row(types.KeyboardButton("🗑️ Снять с должности"), types.KeyboardButton("📌 Тема в группе (ВСЕ)"))
+        markup.row(types.KeyboardButton("➕ Добавить в группу"))
+    elif can_lead:
+        markup.row(types.KeyboardButton("📢 Собрание"), types.KeyboardButton("📌 Мои задачи"))
+        markup.row(types.KeyboardButton("📝 Служебная записка"), types.KeyboardButton("🧹 График уборки"))
+        markup.row(types.KeyboardButton("📊 План работы профбюро"), types.KeyboardButton("👤 Мой профиль"))
+        markup.row(types.KeyboardButton("👥 Список команды"))
     else:
-        markup.row(types.KeyboardButton("📌 Мои задачи"))
+        markup.row(types.KeyboardButton("📌 Мои задачи"), types.KeyboardButton("📝 Служебная записка"))
         markup.row(types.KeyboardButton("🧹 График уборки"), types.KeyboardButton("📊 План работы профбюро"))
         markup.row(types.KeyboardButton("👤 Мой профиль"), types.KeyboardButton("👥 Список команды"))
     markup.row(types.KeyboardButton("❓ Помощь"))
@@ -150,4 +152,16 @@ def get_topics_keyboard(topics: list[dict], current_topic_id: str | int | None =
         ))
 
     markup.add(types.InlineKeyboardButton(text="ℹ️ Как добавить новую тему", callback_data="topic:help"))
+    return markup
+
+
+def get_memo_templates_keyboard() -> types.InlineKeyboardMarkup:
+    """Клавиатура выбора шаблона служебной записки"""
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    markup.add(
+        types.InlineKeyboardButton(text="📄 Пустой шаблон", callback_data="memo:empty"),
+        types.InlineKeyboardButton(text="🏫 Взятие кабинета (скоро)", callback_data="memo:room"),
+        types.InlineKeyboardButton(text="📚 Освобождение от учебного процесса (скоро)", callback_data="memo:excuse"),
+        types.InlineKeyboardButton(text="❌ Отмена", callback_data="memo:cancel"),
+    )
     return markup

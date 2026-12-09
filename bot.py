@@ -11,6 +11,7 @@ from telebot import types
 from config import BOT_TOKEN, ROLES, ADMIN_ROLES, CLEANING_ROLES, GENERAL_CHAT_ID, LEADERSHIP_ROLES
 import database as db
 import keyboards
+import memos
 from scheduler import start_scheduler_thread, send_notification
 
 logging.basicConfig(
@@ -316,6 +317,31 @@ def handle_workplan(message: types.Message):
         reply_markup=keyboards.get_workplan_keyboard()
     )
 
+@bot.message_handler(func=lambda msg: msg.text == "📝 Служебная записка" or msg.text == "/memo")
+def handle_memo_menu(message: types.Message):
+    if message.chat.type in ["group", "supergroup"]:
+        bot.send_message(
+            message.chat.id,
+            "⚠️ Создавать служебные записки необходимо в личных сообщениях с ботом.",
+            reply_markup=types.ReplyKeyboardRemove()
+        )
+        return
+
+    user = db.get_user(message.from_user.id)
+    if not user:
+        bot.send_message(message.chat.id, "Вы еще не зарегистрированы. Отправьте /start для регистрации.")
+        return
+
+    bot.send_message(
+        message.chat.id,
+        "📝 <b>Создание служебной записки</b>\n\n"
+        "Выберите нужный шаблон ниже:\n"
+        "• <b>Пустой шаблон</b> — вы сами вводите текст, а бот оформит готовый документ Word (<code>.docx</code>)\n"
+        "• <b>Взятие кабинета</b> — <i>в разработке</i>\n"
+        "• <b>Освобождение от учебного процесса</b> — <i>в разработке</i>",
+        reply_markup=keyboards.get_memo_templates_keyboard()
+    )
+
 @bot.message_handler(content_types=["new_chat_members"])
 def handle_new_chat_member(message: types.Message):
     try:
@@ -553,6 +579,7 @@ def handle_help(message: types.Message):
         f"{admin_help}\n"
         "<b>Общие команды:</b>\n"
         "📌 <code>/my_tasks</code> — просмотр ваших личных задач\n"
+        "📝 <code>/memo</code> — создать служебную записку по шаблону (.docx)\n"
         "🧹 <code>/cleaning</code> — график уборки кабинета\n"
         "📊 <code>/workplan</code> — ссылка на план работы профбюро (Google Таблица)\n"
         "👤 <code>/profile</code> — ваш профиль и должность\n"
@@ -1087,6 +1114,59 @@ def handle_text_messages(message: types.Message):
         )
         return
 
+    # Шаг 1 создания служебной записки (пустой шаблон): Адресат (Кому)
+    elif step == "waiting_memo_recipient":
+        data["recipient"] = text
+        user_states[user_id] = {"step": "waiting_memo_body", "data": data}
+        bot.send_message(
+            message.chat.id,
+            "📝 <b>Шаг 2 из 2: Текст служебной записки</b>\n\n"
+            "Напишите основной текст служебной записки одним сообщением — бот автоматически вставит его в документ Word (<code>.docx</code>):",
+            reply_markup=keyboards.get_cancel_keyboard()
+        )
+        return
+
+    # Шаг 2 создания служебной записки (пустой шаблон): Основной текст
+    elif step == "waiting_memo_body":
+        if len(text) < 3:
+            bot.send_message(message.chat.id, "⚠️ Текст служебной записки слишком короткий. Введите подробнее:")
+            return
+
+        user = db.get_user(user_id)
+        sender_name = f"{user['first_name']} {user['last_name']}" if user else message.from_user.full_name
+        sender_role = user["role"] if user else ""
+        sender_group = user.get("group_number") if user else ""
+        is_admin = sender_role in ADMIN_ROLES
+
+        recipient = data.get("recipient", "-")
+        user_states.pop(user_id, None)
+
+        try:
+            filename, doc_buf = memos.generate_empty_memo(
+                recipient=recipient,
+                sender_full_name=sender_name,
+                sender_role=sender_role,
+                sender_group=sender_group or "",
+                body_text=text,
+            )
+            bot.send_document(
+                chat_id=message.chat.id,
+                document=(filename, doc_buf),
+                caption=(
+                    "✅ <b>Служебная записка готова!</b>\n"
+                    "Вы можете скачать файл, проверить оформление и при необходимости отредактировать его в Word."
+                ),
+                reply_markup=keyboards.get_main_menu(is_admin, sender_role),
+            )
+        except Exception as e:
+            logger.error(f"Ошибка генерации служебной записки: {e}", exc_info=True)
+            bot.send_message(
+                message.chat.id,
+                f"⚠️ Не удалось сформировать документ: {e}",
+                reply_markup=keyboards.get_main_menu(is_admin, sender_role),
+            )
+        return
+
 # ==========================================
 # 6. ИНЛАЙН КНОПКИ (CALLBACKS)
 # ==========================================
@@ -1499,6 +1579,57 @@ def handle_callbacks(call: types.CallbackQuery):
         )
         return
 
+    # Выбор шаблона служебной записки
+    if data_str.startswith("memo:"):
+        memo_type = data_str.split(":", 1)[1]
+
+        if memo_type == "cancel":
+            user_states.pop(user_id, None)
+            try:
+                bot.delete_message(call.message.chat.id, call.message.message_id)
+            except Exception:
+                pass
+            bot.answer_callback_query(call.id, "Отменено.")
+            return
+
+        if memo_type == "room":
+            bot.answer_callback_query(
+                call.id,
+                "🚧 Шаблон «Взятие кабинета» пока в разработке.",
+                show_alert=True
+            )
+            return
+
+        if memo_type == "excuse":
+            bot.answer_callback_query(
+                call.id,
+                "🚧 Шаблон «Освобождение от учебного процесса» пока в разработке.",
+                show_alert=True
+            )
+            return
+
+        if memo_type == "empty":
+            user = db.get_user(user_id)
+            if not user:
+                bot.answer_callback_query(call.id, "Сначала зарегистрируйтесь через /start.", show_alert=True)
+                return
+
+            user_states[user_id] = {"step": "waiting_memo_recipient", "data": {"template": "empty"}}
+            try:
+                bot.delete_message(call.message.chat.id, call.message.message_id)
+            except Exception:
+                pass
+            bot.send_message(
+                call.message.chat.id,
+                "📄 <b>Служебная записка (пустой шаблон)</b>\n\n"
+                "👤 <b>Шаг 1 из 2: Кому адресована записка?</b>\n"
+                "Укажите должность и ФИО адресата (например: <i>Декану факультета Иванову И.И.</i>).\n"
+                "<i>Если хотите оставить поле пустым для ручного заполнения, отправьте знак <code>-</code></i>",
+                reply_markup=keyboards.get_cancel_keyboard()
+            )
+            bot.answer_callback_query(call.id)
+            return
+
 # ==========================================
 # ТОЧКА ВХОДА
 # ==========================================
@@ -1513,6 +1644,7 @@ if __name__ == "__main__":
             commands=[
                 types.BotCommand("start", "Главное меню"),
                 types.BotCommand("my_tasks", "Мои задачи"),
+                types.BotCommand("memo", "Создать служебную записку"),
                 types.BotCommand("meeting", "Назначить собрание (Руководство)"),
                 types.BotCommand("all", "Отметить всех в чате (Руководство)"),
                 types.BotCommand("tasks", "Список задач (Председатель)"),

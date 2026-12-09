@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 import telebot
 from telebot import types
 
-from config import BOT_TOKEN, ROLES, ADMIN_ROLES, CLEANING_ROLES, GENERAL_CHAT_ID, LEADERSHIP_ROLES
+from config import BOT_TOKEN, ROLES, ADMIN_ROLES, CLEANING_ROLES, GENERAL_CHAT_ID, LEADERSHIP_ROLES, MEMO_NOTIFY_ROLES
 import database as db
 import keyboards
 import memos
@@ -91,6 +91,26 @@ def format_agenda_list(raw_text: str) -> str:
     if not formatted_items:
         return raw_text
     return "\n".join(formatted_items)
+
+def notify_memo_recipients(author_user_id: int, filename: str, doc_bytes: bytes, caption: str):
+    """Отправляет копию созданной служебной записки Председателю, 1-му заместителю и Секретарю (без дублей)."""
+    import io
+    recipients = db.get_users_by_roles(MEMO_NOTIFY_ROLES)
+    notified_ids = {author_user_id}
+    for u in recipients:
+        uid = u["user_id"]
+        if uid in notified_ids:
+            continue
+        notified_ids.add(uid)
+        try:
+            buf = io.BytesIO(doc_bytes)
+            bot.send_document(
+                chat_id=uid,
+                document=(filename, buf),
+                caption=caption,
+            )
+        except Exception as err:
+            logger.warning(f"Не удалось отправить копию служебки пользователю {uid} ({u.get('role')}): {err}")
 
 # ==========================================
 # 1. СТАРТ И РЕГИСТРАЦИЯ
@@ -337,8 +357,7 @@ def handle_memo_menu(message: types.Message):
         "📝 <b>Создание служебной записки</b>\n\n"
         "Выберите нужный шаблон ниже:\n"
         "• <b>Пустой шаблон</b> — вы сами вводите текст, а бот оформит готовый документ Word (<code>.docx</code>)\n"
-        "• <b>Бронь кабинета</b> — пошаговое заполнение служебки на предоставление доступа к аудитории\n"
-        "• <b>Освобождение от учебного процесса</b> — <i>в разработке</i>",
+        "• <b>Бронь кабинета</b> — пошаговое заполнение служебки на предоставление доступа к аудитории",
         reply_markup=keyboards.get_memo_templates_keyboard()
     )
 
@@ -1211,10 +1230,9 @@ def handle_text_messages(message: types.Message):
                 reply_markup=keyboards.get_main_menu(is_admin, sender_role),
             )
 
-            # Отправляем копию служебной записки Председателю (если её создал не сам Председатель)
-            chairmen = db.get_users_by_role("Председатель")
+            # Отправляем копию Председателю, 1-му заместителю и Секретарю
             creator_full = f"{sender_first_name} {sender_last_name}".strip()
-            chairman_caption = (
+            notify_caption = (
                 f"📄 <b>Создана новая служебная записка{num_part}</b>\n\n"
                 f"👤 <b>Автор:</b> {creator_full} ({sender_role})\n"
                 f"📌 <b>На что:</b> {purpose}\n"
@@ -1222,18 +1240,7 @@ def handle_text_messages(message: types.Message):
                 f"{target_date_line}"
                 f"{sync_info}"
             )
-            for ch in chairmen:
-                if ch["user_id"] == user_id:
-                    continue
-                try:
-                    ch_buf = io.BytesIO(result["doc_bytes"])
-                    bot.send_document(
-                        chat_id=ch["user_id"],
-                        document=(result["filename"], ch_buf),
-                        caption=chairman_caption,
-                    )
-                except Exception as ch_err:
-                    logger.warning(f"Не удалось отправить копию служебки Председателю {ch['user_id']}: {ch_err}")
+            notify_memo_recipients(user_id, result["filename"], result["doc_bytes"], notify_caption)
         except Exception as e:
             logger.error(f"Ошибка генерации служебной записки: {e}", exc_info=True)
             bot.send_message(
@@ -1422,9 +1429,8 @@ def handle_text_messages(message: types.Message):
                 reply_markup=keyboards.get_main_menu(is_admin, sender_role),
             )
 
-            # Отправляем копию Председателю (если создал не сам Председатель)
-            chairmen = db.get_users_by_role("Председатель")
-            chairman_caption = (
+            # Отправляем копию Председателю, 1-му заместителю и Секретарю
+            notify_caption = (
                 f"📄 <b>Создана новая служебная записка{num_part} (бронь кабинета)</b>\n\n"
                 f"👤 <b>Автор:</b> {fio_full} ({sender_role})\n"
                 f"📌 <b>Название (в таблице):</b> {title}\n"
@@ -1433,18 +1439,7 @@ def handle_text_messages(message: types.Message):
                 f"🗓 <b>На дату:</b> {target_date} ({memos.format_time_range(time_range)})\n"
                 f"{sync_info}"
             )
-            for ch in chairmen:
-                if ch["user_id"] == user_id:
-                    continue
-                try:
-                    ch_buf = io.BytesIO(result["doc_bytes"])
-                    bot.send_document(
-                        chat_id=ch["user_id"],
-                        document=(result["filename"], ch_buf),
-                        caption=chairman_caption,
-                    )
-                except Exception as ch_err:
-                    logger.warning(f"Не удалось отправить копию служебки Председателю {ch['user_id']}: {ch_err}")
+            notify_memo_recipients(user_id, result["filename"], result["doc_bytes"], notify_caption)
         except Exception as e:
             logger.error(f"Ошибка генерации служебной записки на бронь кабинета: {e}", exc_info=True)
             bot.send_message(
@@ -1914,14 +1909,6 @@ def handle_callbacks(call: types.CallbackQuery):
                     reply_markup=keyboards.get_cancel_keyboard()
                 )
             bot.answer_callback_query(call.id)
-            return
-
-        if memo_type == "excuse":
-            bot.answer_callback_query(
-                call.id,
-                "🚧 Шаблон «Освобождение от учебного процесса» пока в разработке.",
-                show_alert=True
-            )
             return
 
         if memo_type == "empty":

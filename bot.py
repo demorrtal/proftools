@@ -1193,6 +1193,29 @@ def handle_text_messages(message: types.Message):
                 caption=caption,
                 reply_markup=keyboards.get_main_menu(is_admin, sender_role),
             )
+
+            # Отправляем копию служебной записки Председателю (если её создал не сам Председатель)
+            chairmen = db.get_users_by_role("Председатель")
+            creator_full = f"{sender_first_name} {sender_last_name}".strip()
+            chairman_caption = (
+                f"📄 <b>Создана новая служебная записка{num_part}</b>\n\n"
+                f"👤 <b>Автор:</b> {creator_full} ({sender_role})\n"
+                f"📌 <b>На что:</b> {purpose}\n"
+                f"📅 <b>Дата:</b> {result['date_str']}\n"
+                f"{sync_info}"
+            )
+            for ch in chairmen:
+                if ch["user_id"] == user_id:
+                    continue
+                try:
+                    ch_buf = io.BytesIO(result["doc_bytes"])
+                    bot.send_document(
+                        chat_id=ch["user_id"],
+                        document=(result["filename"], ch_buf),
+                        caption=chairman_caption,
+                    )
+                except Exception as ch_err:
+                    logger.warning(f"Не удалось отправить копию служебки Председателю {ch['user_id']}: {ch_err}")
         except Exception as e:
             logger.error(f"Ошибка генерации служебной записки: {e}", exc_info=True)
             bot.send_message(

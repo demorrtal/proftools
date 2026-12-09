@@ -1245,12 +1245,34 @@ def handle_text_messages(message: types.Message):
 
     # --- Бронь кабинета (пошаговое заполнение) ---
 
-    # Шаг 1 из 6: ФИО полностью (Фамилия Имя Отчество)
-    elif step == "waiting_room_fio":
-        if len(text) < 4:
-            bot.send_message(message.chat.id, "⚠️ Введите полное ФИО (например: <code>Соколенко Олег Андреевич</code>):")
+    # Одноразовый запрос отчества (если его ещё нет в базе участников)
+    elif step == "waiting_room_patronymic":
+        if len(text) < 2 or len(text) > 40:
+            bot.send_message(message.chat.id, "⚠️ Отчество должно содержать от 2 до 40 символов. Попробуйте ещё раз:")
             return
-        data["fio_full"] = text
+        db.update_user_patronymic(user_id, text)
+        user = db.get_user(user_id)
+        first_name = user["first_name"] if user else (message.from_user.first_name or "")
+        last_name = user["last_name"] if user else (message.from_user.last_name or "")
+        fio_full = f"{last_name} {first_name} {text}".strip()
+        data["fio_full"] = fio_full
+        user_states[user_id] = {"step": "waiting_room_title", "data": data}
+        bot.send_message(
+            message.chat.id,
+            f"✅ Отчество сохранено! Ваше ФИО: <b>{fio_full}</b>\n\n"
+            "📌 <b>Шаг 1 из 6: Название служебной записки</b>\n\n"
+            "Введите краткое название — оно пойдёт в столбец <b>«На что»</b> Google Таблицы и в имя файла.\n"
+            "<i>Например: <code>Собрание ивента</code> или <code>Собрание ЛГ</code></i>",
+            reply_markup=keyboards.get_cancel_keyboard()
+        )
+        return
+
+    # Шаг 1 из 6: Название служебной записки (для таблицы и имени файла)
+    elif step == "waiting_room_title":
+        if len(text) < 2:
+            bot.send_message(message.chat.id, "⚠️ Введите краткое название служебной записки (от 2 символов):")
+            return
+        data["title"] = text
         user_states[user_id] = {"step": "waiting_room_number", "data": data}
         bot.send_message(
             message.chat.id,
@@ -1317,15 +1339,14 @@ def handle_text_messages(message: types.Message):
         user_states[user_id] = {"step": "waiting_room_purpose", "data": data}
         bot.send_message(
             message.chat.id,
-            "📌 <b>Шаг 6 из 6: Цель бронирования (На что)</b>\n\n"
-            "Напишите, для чего нужен кабинет — это пойдёт в текст (<i>«Для проведения ...»</i>), "
-            "в столбец <b>«На что»</b> таблицы и в название файла.\n"
+            "📝 <b>Шаг 6 из 6: Цель для текста служебной записки</b>\n\n"
+            "Напишите, для чего нужен кабинет — это пойдёт <b>только в текст документа</b> (<i>«Для проведения ...»</i>).\n"
             "<i>Например: <code>собрания ивент-отдела</code> или <code>собрания Лидеров Групп ИСПО</code></i>",
             reply_markup=keyboards.get_cancel_keyboard()
         )
         return
 
-    # Шаг 6 из 6: Цель бронирования -> генерация и отправка
+    # Шаг 6 из 6: Цель для текста -> генерация и отправка
     elif step == "waiting_room_purpose":
         if len(text) < 2:
             bot.send_message(message.chat.id, "⚠️ Опишите цель бронирования подробнее:")
@@ -1337,6 +1358,7 @@ def handle_text_messages(message: types.Message):
         sender_role = user["role"] if user else ""
         is_admin = sender_role in ADMIN_ROLES
 
+        title = data.get("title", text)
         fio_full = data.get("fio_full", f"{sender_last_name} {sender_first_name}".strip())
         room = data.get("room", "")
         address = data.get("address", "пр. Энгельса, 23")
@@ -1354,6 +1376,7 @@ def handle_text_messages(message: types.Message):
         try:
             import io
             result = memos.create_and_sync_room_memo(
+                title=title,
                 fio_full=fio_full,
                 room=room,
                 address=address,
@@ -1384,8 +1407,8 @@ def handle_text_messages(message: types.Message):
 
             caption = (
                 f"✅ <b>Служебная записка{num_part} (бронь кабинета) готова!</b>\n\n"
+                f"📌 <b>Название (в таблице):</b> {title}\n"
                 f"🏫 <b>Кабинет:</b> {room} ({address})\n"
-                f"📌 <b>На что:</b> {purpose}\n"
                 f"📅 <b>От даты:</b> {result['date_str']}\n"
                 f"🗓 <b>На дату:</b> {target_date} ({memos.format_time_range(time_range)})\n"
                 f"{sync_info}"
@@ -1404,8 +1427,8 @@ def handle_text_messages(message: types.Message):
             chairman_caption = (
                 f"📄 <b>Создана новая служебная записка{num_part} (бронь кабинета)</b>\n\n"
                 f"👤 <b>Автор:</b> {fio_full} ({sender_role})\n"
+                f"📌 <b>Название (в таблице):</b> {title}\n"
                 f"🏫 <b>Кабинет:</b> {room} ({address})\n"
-                f"📌 <b>На что:</b> {purpose}\n"
                 f"📅 <b>От даты:</b> {result['date_str']}\n"
                 f"🗓 <b>На дату:</b> {target_date} ({memos.format_time_range(time_range)})\n"
                 f"{sync_info}"
@@ -1862,19 +1885,34 @@ def handle_callbacks(call: types.CallbackQuery):
                 bot.answer_callback_query(call.id, "Сначала зарегистрируйтесь через /start.", show_alert=True)
                 return
 
-            user_states[user_id] = {"step": "waiting_room_fio", "data": {"template": "room"}}
             try:
                 bot.delete_message(call.message.chat.id, call.message.message_id)
             except Exception:
                 pass
-            bot.send_message(
-                call.message.chat.id,
-                "🏫 <b>Служебная записка — Бронь кабинета</b>\n\n"
-                "👤 <b>Шаг 1 из 6: Ваше ФИО полностью</b>\n"
-                "Введите <b>Фамилию Имя Отчество</b> (для текста <i>«Я, ...»</i> и подписи).\n"
-                "<i>Например: <code>Соколенко Олег Андреевич</code></i>",
-                reply_markup=keyboards.get_cancel_keyboard()
-            )
+
+            patronymic = (user.get("patronymic") or "").strip()
+            if not patronymic:
+                user_states[user_id] = {"step": "waiting_room_patronymic", "data": {"template": "room"}}
+                bot.send_message(
+                    call.message.chat.id,
+                    "🏫 <b>Служебная записка — Бронь кабинета</b>\n\n"
+                    f"👤 В профиле указано: <b>{user['last_name']} {user['first_name']}</b>.\n"
+                    "Для оформления служебной записки введите ваше <b>отчество</b> — бот запишет его в базу и больше не будет спрашивать:\n"
+                    "<i>Например: <code>Андреевич</code></i>",
+                    reply_markup=keyboards.get_cancel_keyboard()
+                )
+            else:
+                fio_full = f"{user['last_name']} {user['first_name']} {patronymic}".strip()
+                user_states[user_id] = {"step": "waiting_room_title", "data": {"template": "room", "fio_full": fio_full}}
+                bot.send_message(
+                    call.message.chat.id,
+                    "🏫 <b>Служебная записка — Бронь кабинета</b>\n"
+                    f"👤 ФИО из профиля: <b>{fio_full}</b>\n\n"
+                    "📌 <b>Шаг 1 из 6: Название служебной записки</b>\n"
+                    "Введите краткое название — оно пойдёт в столбец <b>«На что»</b> Google Таблицы и в имя файла.\n"
+                    "<i>Например: <code>Собрание ивента</code> или <code>Собрание ЛГ</code></i>",
+                    reply_markup=keyboards.get_cancel_keyboard()
+                )
             bot.answer_callback_query(call.id)
             return
 
@@ -1916,7 +1954,11 @@ def handle_callbacks(call: types.CallbackQuery):
             return
 
         addr_code = data_str.split(":", 1)[1]
-        address = "пр. Энгельса, 23" if addr_code == "engels23" else addr_code
+        addr_map = {
+            "engels23": "пр. Энгельса, 23",
+            "primorsky63": "пр. Приморский, 63",
+        }
+        address = addr_map.get(addr_code, addr_code)
         state_info["data"]["address"] = address
         state_info["step"] = "waiting_room_date"
 

@@ -346,6 +346,7 @@ def create_and_sync_empty_memo(
 
 
 def create_and_sync_room_memo(
+    title: str,
     fio_full: str,
     room: str,
     address: str,
@@ -359,8 +360,8 @@ def create_and_sync_room_memo(
     """
     Полный цикл создания служебной записки на бронь кабинета:
     1. Получает следующий номер из Google Таблицы.
-    2. Формирует текст по шаблону и заполняет фирменный бланк.
-    3. Загружает файл на Google Диск и записывает строку (включая кабинет и на Дата) в таблицу.
+    2. Формирует текст по шаблону (с целью purpose) и заполняет фирменный бланк.
+    3. Загружает файл на Google Диск (название из title) и записывает строку в таблицу (в 'На что' идёт title).
     """
     date_str = datetime.now().strftime("%d.%m.%Y")
     memo_number, num_err = get_next_memo_number()
@@ -385,11 +386,11 @@ def create_and_sync_room_memo(
         signature_override=signature_name,
     )
 
-    safe_purpose = sanitize_filename(purpose)
+    safe_title = sanitize_filename(title)
     if memo_number is not None:
-        filename = f"_{safe_purpose} {memo_number}.docx"
+        filename = f"_{safe_title} {memo_number}.docx"
     else:
-        filename = f"_{safe_purpose}_{date_str}.docx"
+        filename = f"_{safe_title}_{date_str}.docx"
 
     file_url = None
     sync_error = num_err
@@ -398,7 +399,7 @@ def create_and_sync_room_memo(
     if MEMO_SCRIPT_URL and memo_number is not None:
         file_url, upload_err = upload_memo_and_log(
             number=memo_number,
-            purpose=purpose,
+            purpose=title,
             date_str=date_str,
             target_date=target_date,
             room=room,

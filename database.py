@@ -34,11 +34,13 @@ def init_db():
             )
         """)
 
-        # Автоматическая миграция: проверка наличия колонки group_number
+        # Автоматическая миграция: проверка наличия колонок group_number и patronymic
         cursor.execute("PRAGMA table_info(users)")
         columns = [row["name"] for row in cursor.fetchall()]
         if "group_number" not in columns:
             cursor.execute("ALTER TABLE users ADD COLUMN group_number TEXT")
+        if "patronymic" not in columns:
+            cursor.execute("ALTER TABLE users ADD COLUMN patronymic TEXT")
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS tasks (
@@ -149,6 +151,14 @@ def delete_user(user_id: int):
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
+        conn.commit()
+
+
+def update_user_patronymic(user_id: int, patronymic: str):
+    """Сохранение отчества пользователя в базе данных"""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("UPDATE users SET patronymic = ? WHERE user_id = ?", (patronymic.strip(), user_id))
         conn.commit()
 
 # --- Задачи ---

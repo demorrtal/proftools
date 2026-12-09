@@ -172,5 +172,6 @@ def get_memo_address_keyboard() -> types.InlineKeyboardMarkup:
     markup = types.InlineKeyboardMarkup(row_width=1)
     markup.add(
         types.InlineKeyboardButton(text="📍 пр. Энгельса, 23", callback_data="memo_addr:engels23"),
+        types.InlineKeyboardButton(text="📍 пр. Приморский, 63", callback_data="memo_addr:primorsky63"),
     )
     return markup

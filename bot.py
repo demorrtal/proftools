@@ -1114,14 +1114,19 @@ def handle_text_messages(message: types.Message):
         )
         return
 
-    # Шаг 1 создания служебной записки (пустой шаблон): Адресат (Кому)
-    elif step == "waiting_memo_recipient":
-        data["recipient"] = text
+    # Шаг 1 создания служебной записки (пустой шаблон): На что (тема для таблицы и имени файла)
+    elif step == "waiting_memo_purpose":
+        if len(text) < 2:
+            bot.send_message(message.chat.id, "⚠️ Укажите краткое название/назначение служебной записки (от 2 символов):")
+            return
+        data["purpose"] = text
         user_states[user_id] = {"step": "waiting_memo_body", "data": data}
         bot.send_message(
             message.chat.id,
-            "📝 <b>Шаг 2 из 2: Текст служебной записки</b>\n\n"
-            "Напишите основной текст служебной записки одним сообщением — бот автоматически вставит его в документ Word (<code>.docx</code>):",
+            "📝 <b>Шаг 2 из 2: Основной текст служебной записки</b>\n\n"
+            "Напишите текст служебной записки одним сообщением — бот вставит его в фирменный бланк "
+            "сразу после обращения <i>«Уважаемый Роман Анатольевич!»</i>, присвоит следующий номер из таблицы, "
+            "загрузит файл на Google Диск и добавит ссылку в таблицу:",
             reply_markup=keyboards.get_cancel_keyboard()
         )
         return
@@ -1133,29 +1138,59 @@ def handle_text_messages(message: types.Message):
             return
 
         user = db.get_user(user_id)
-        sender_name = f"{user['first_name']} {user['last_name']}" if user else message.from_user.full_name
+        sender_first_name = user["first_name"] if user else (message.from_user.first_name or "")
+        sender_last_name = user["last_name"] if user else (message.from_user.last_name or "")
         sender_role = user["role"] if user else ""
-        sender_group = user.get("group_number") if user else ""
         is_admin = sender_role in ADMIN_ROLES
 
-        recipient = data.get("recipient", "-")
+        purpose = data.get("purpose", "Служебная записка")
         user_states.pop(user_id, None)
 
+        wait_msg = bot.send_message(
+            message.chat.id,
+            "⏳ <b>Формирую служебную записку...</b>\nПолучаю номер из таблицы и загружаю документ на Google Диск."
+        )
+
         try:
-            filename, doc_buf = memos.generate_empty_memo(
-                recipient=recipient,
-                sender_full_name=sender_name,
-                sender_role=sender_role,
-                sender_group=sender_group or "",
+            import io
+            result = memos.create_and_sync_empty_memo(
+                purpose=purpose,
                 body_text=text,
+                sender_first_name=sender_first_name,
+                sender_last_name=sender_last_name,
+                sender_role=sender_role,
+                room="",
             )
+
+            try:
+                bot.delete_message(message.chat.id, wait_msg.message_id)
+            except Exception:
+                pass
+
+            num_part = f" №{result['memo_number']}" if result["memo_number"] is not None else ""
+            if result["google_synced"] and result["file_url"]:
+                sync_info = (
+                    f"📊 <b>Записано в Google Таблицу</b> (номер: <code>{result['memo_number']}</code>)\n"
+                    f"🔗 <b>Google Диск:</b> {result['file_url']}"
+                )
+            else:
+                err_note = result.get("google_error") or "Google Apps Script не подключён"
+                sync_info = (
+                    f"⚠️ <i>Документ создан локально, но не синхронизирован с Google ({err_note}).</i>"
+                )
+
+            caption = (
+                f"✅ <b>Служебная записка{num_part} готова!</b>\n\n"
+                f"📌 <b>На что:</b> {purpose}\n"
+                f"📅 <b>Дата:</b> {result['date_str']}\n"
+                f"{sync_info}"
+            )
+
+            doc_buf = io.BytesIO(result["doc_bytes"])
             bot.send_document(
                 chat_id=message.chat.id,
-                document=(filename, doc_buf),
-                caption=(
-                    "✅ <b>Служебная записка готова!</b>\n"
-                    "Вы можете скачать файл, проверить оформление и при необходимости отредактировать его в Word."
-                ),
+                document=(result["filename"], doc_buf),
+                caption=caption,
                 reply_markup=keyboards.get_main_menu(is_admin, sender_role),
             )
         except Exception as e:
@@ -1614,7 +1649,7 @@ def handle_callbacks(call: types.CallbackQuery):
                 bot.answer_callback_query(call.id, "Сначала зарегистрируйтесь через /start.", show_alert=True)
                 return
 
-            user_states[user_id] = {"step": "waiting_memo_recipient", "data": {"template": "empty"}}
+            user_states[user_id] = {"step": "waiting_memo_purpose", "data": {"template": "empty"}}
             try:
                 bot.delete_message(call.message.chat.id, call.message.message_id)
             except Exception:
@@ -1622,9 +1657,9 @@ def handle_callbacks(call: types.CallbackQuery):
             bot.send_message(
                 call.message.chat.id,
                 "📄 <b>Служебная записка (пустой шаблон)</b>\n\n"
-                "👤 <b>Шаг 1 из 2: Кому адресована записка?</b>\n"
-                "Укажите должность и ФИО адресата (например: <i>Декану факультета Иванову И.И.</i>).\n"
-                "<i>Если хотите оставить поле пустым для ручного заполнения, отправьте знак <code>-</code></i>",
+                "📌 <b>Шаг 1 из 2: На что служебная записка?</b>\n"
+                "Напишите краткую тему/назначение — она пойдёт в столбец <b>«На что»</b> Google Таблицы и в название файла.\n"
+                "<i>Например: Собрание ивента, Согласование мероприятия</i>",
                 reply_markup=keyboards.get_cancel_keyboard()
             )
             bot.answer_callback_query(call.id)

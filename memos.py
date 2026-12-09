@@ -1,157 +1,275 @@
+import base64
 import io
+import logging
 import os
+import re
 from datetime import datetime
+import requests
 from docx import Document
-from docx.shared import Pt, Cm
+from docx.shared import Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
 
+from config import MEMO_SCRIPT_URL, MEMO_SCRIPT_SECRET
+
+logger = logging.getLogger(__name__)
 
 TEMPLATES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates")
-EMPTY_TEMPLATE_PATH = os.path.join(TEMPLATES_DIR, "empty_memo.docx")
+BLANK_TEMPLATE_PATH = os.path.join(TEMPLATES_DIR, "blank_memo.docx")
+
+# Официальные формулировки должностей для подписи в бланке ПРОФ.ИСПО
+ROLE_TITLES = {
+    "Председатель": "Председатель ПРОФ.ИСПО",
+    "1-й заместитель": "1-й заместитель председателя ПРОФ.ИСПО",
+    "2-й заместитель": "2-й заместитель председателя ПРОФ.ИСПО",
+    "Руковод медиа": "Руководитель медиа-отдела ПРОФ.ИСПО",
+    "Руковод ивента": "Руководитель ивент-отдела ПРОФ.ИСПО",
+    "Руковод админки": "Руководитель административного отдела ПРОФ.ИСПО",
+    "Руковод партнерки": "Руководитель партнёрского отдела ПРОФ.ИСПО",
+    "Зам по проектам": "Заместитель по проектам ПРОФ.ИСПО",
+    "Завхоз": "Завхоз ПРОФ.ИСПО",
+    "Секретарь": "Секретарь ПРОФ.ИСПО",
+    "Руковод адаптеров": "Руководитель адаптеров ПРОФ.ИСПО",
+}
 
 
-def _replace_placeholders_in_doc(doc: Document, replacements: dict[str, str]) -> None:
-    """Заменяет плейсхолдеры вида {{KEY}} в параграфах и таблицах шаблона."""
-    def _replace_in_paragraph(paragraph):
-        full_text = paragraph.text
-        updated = full_text
-        for key, value in replacements.items():
-            if key in updated:
-                updated = updated.replace(key, value)
-        if updated != full_text:
-            if paragraph.runs:
-                paragraph.runs[0].text = updated
-                for run in paragraph.runs[1:]:
-                    run.text = ""
-            else:
-                paragraph.text = updated
-
-    for paragraph in doc.paragraphs:
-        _replace_in_paragraph(paragraph)
-
-    for table in doc.tables:
-        for row in table.rows:
-            for cell in row.cells:
-                for paragraph in cell.paragraphs:
-                    _replace_in_paragraph(paragraph)
+def format_official_role(role: str) -> str:
+    """Возвращает официальное название должности для подписи в бланке."""
+    if not role:
+        return "Активист ПРОФ.ИСПО"
+    return ROLE_TITLES.get(role, f"{role} ПРОФ.ИСПО")
 
 
-def _build_default_empty_memo(
-    recipient: str,
-    sender_full_name: str,
-    sender_role: str,
-    sender_group: str,
-    body_text: str,
-    date_str: str,
-) -> Document:
-    """Создает стандартно оформленную служебную записку (.docx)."""
-    doc = Document()
-
-    # Поля страницы по стандарту оформления документов
-    for section in doc.sections:
-        section.top_margin = Cm(2.0)
-        section.bottom_margin = Cm(2.0)
-        section.left_margin = Cm(3.0)
-        section.right_margin = Cm(1.5)
-
-    # Базовый шрифт Times New Roman, 14 pt
-    normal_style = doc.styles["Normal"]
-    normal_style.font.name = "Times New Roman"
-    normal_style.font.size = Pt(14)
-
-    # Шапка (справа)
-    recipient_display = recipient.strip() if recipient and recipient.strip() != "-" else "___________________________"
-    group_part = f", гр. {sender_group}" if sender_group and sender_group != "не указана" else ""
-    sender_line = f"{sender_role}{group_part}\n{sender_full_name}"
-
-    header_p = doc.add_paragraph()
-    header_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    header_p.paragraph_format.left_indent = Cm(7.5)
-    header_p.paragraph_format.space_after = Pt(18)
-    header_p.paragraph_format.line_spacing = 1.15
-
-    r_to = header_p.add_run(f"Кому: {recipient_display}\n")
-    r_to.font.name = "Times New Roman"
-    r_to.font.size = Pt(14)
-
-    r_from = header_p.add_run(f"От: {sender_line}")
-    r_from.font.name = "Times New Roman"
-    r_from.font.size = Pt(14)
-
-    # Заголовок документа
-    title_p = doc.add_paragraph()
-    title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    title_p.paragraph_format.space_before = Pt(12)
-    title_p.paragraph_format.space_after = Pt(14)
-    title_run = title_p.add_run("СЛУЖЕБНАЯ ЗАПИСКА")
-    title_run.bold = True
-    title_run.font.name = "Times New Roman"
-    title_run.font.size = Pt(14)
-
-    # Основной текст (разбиваем по абзацам)
-    paragraphs = [line.strip() for line in body_text.splitlines() if line.strip()]
-    if not paragraphs:
-        paragraphs = [body_text.strip()]
-
-    for text_line in paragraphs:
-        body_p = doc.add_paragraph()
-        body_p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-        body_p.paragraph_format.first_line_indent = Cm(1.25)
-        body_p.paragraph_format.space_after = Pt(6)
-        body_p.paragraph_format.line_spacing = 1.15
-        run = body_p.add_run(text_line)
-        run.font.name = "Times New Roman"
-        run.font.size = Pt(14)
-
-    # Дата и подпись внизу
-    footer_p = doc.add_paragraph()
-    footer_p.paragraph_format.space_before = Pt(24)
-    footer_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    footer_run = footer_p.add_run(f"{date_str} г.\t\t\t____________ / {sender_full_name}")
-    footer_run.font.name = "Times New Roman"
-    footer_run.font.size = Pt(14)
-
-    return doc
+def format_signature_name(first_name: str, last_name: str) -> str:
+    """Форматирует ФИО для подписи вида 'Д. Р. Шакирова' или 'И. Иванов'."""
+    first_parts = [p.strip() for p in (first_name or "").split() if p.strip()]
+    initials = " ".join(f"{p[0].upper()}." for p in first_parts)
+    last = (last_name or "").strip()
+    if initials and last:
+        return f"{initials} {last}"
+    return (f"{first_name} {last_name}").strip() or "________________"
 
 
-def generate_empty_memo(
-    recipient: str,
-    sender_full_name: str,
-    sender_role: str,
-    sender_group: str,
-    body_text: str,
-) -> tuple[str, io.BytesIO]:
-    """
-    Генерирует служебную записку по пустому шаблону.
-    Если в папке templates/ есть файл empty_memo.docx, использует его с подстановкой плейсхолдеров:
-    {{RECIPIENT}}, {{SENDER_NAME}}, {{SENDER_ROLE}}, {{SENDER_GROUP}}, {{BODY}}, {{DATE}}.
-    Иначе формирует документ автоматически.
-    """
-    date_str = datetime.now().strftime("%d.%m.%Y")
+def sanitize_filename(name: str, max_len: int = 60) -> str:
+    """Очищает название файла от недопустимых символов."""
+    cleaned = re.sub(r'[\\/:*?"<>|\r\n]+', " ", name).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].strip()
+    return cleaned or "Служебная записка"
 
-    if os.path.isfile(EMPTY_TEMPLATE_PATH):
-        doc = Document(EMPTY_TEMPLATE_PATH)
-        replacements = {
-            "{{RECIPIENT}}": recipient.strip() if recipient and recipient.strip() != "-" else "",
-            "{{SENDER_NAME}}": sender_full_name,
-            "{{SENDER_ROLE}}": sender_role,
-            "{{SENDER_GROUP}}": sender_group or "",
-            "{{BODY}}": body_text.strip(),
-            "{{DATE}}": date_str,
-        }
-        _replace_placeholders_in_doc(doc, replacements)
+
+def _set_paragraph_text_preserve_format(paragraph, new_text: str, font_name: str = "Times New Roman", font_size_pt: float = 12.0):
+    """Заменяет текст параграфа, сохраняя форматирование первого run (или задавая Times New Roman)."""
+    if paragraph.runs:
+        first_run = paragraph.runs[0]
+        first_run.text = new_text
+        if not first_run.font.name:
+            first_run.font.name = font_name
+        if not first_run.font.size:
+            first_run.font.size = Pt(font_size_pt)
+        for run in paragraph.runs[1:]:
+            run.text = ""
     else:
-        doc = _build_default_empty_memo(
-            recipient=recipient,
-            sender_full_name=sender_full_name,
-            sender_role=sender_role,
-            sender_group=sender_group,
-            body_text=body_text,
-            date_str=date_str,
-        )
+        run = paragraph.add_run(new_text)
+        run.font.name = font_name
+        run.font.size = Pt(font_size_pt)
+
+
+def _insert_paragraph_after(paragraph, text: str, font_name: str = "Times New Roman", font_size_pt: float = 12.0):
+    """Вставляет новый параграф сразу после указанного с таким же выравниванием."""
+    new_p = OxmlElement("w:p")
+    paragraph._p.addnext(new_p)
+    from docx.text.paragraph import Paragraph
+    new_para = Paragraph(new_p, paragraph._parent)
+    new_para.alignment = paragraph.alignment
+    run = new_para.add_run(text)
+    run.font.name = font_name
+    run.font.size = Pt(font_size_pt)
+    return new_para
+
+
+def generate_memo_from_blank(
+    memo_number: int | str | None,
+    date_str: str,
+    body_text: str,
+    sender_first_name: str,
+    sender_last_name: str,
+    sender_role: str,
+) -> bytes:
+    """
+    Заполняет фирменный бланк templates/blank_memo.docx, сохраняя всё оформление
+    (логотипы, текстовый блок адресата, шрифты и отступы).
+    """
+    if not os.path.isfile(BLANK_TEMPLATE_PATH):
+        raise FileNotFoundError(f"Файл бланка не найден: {BLANK_TEMPLATE_PATH}")
+
+    doc = Document(BLANK_TEMPLATE_PATH)
+
+    num_display = str(memo_number) if memo_number is not None else "___"
+    official_role = format_official_role(sender_role)
+    signature_name = format_signature_name(sender_first_name, sender_last_name)
+
+    body_lines = [line.strip() for line in body_text.splitlines() if line.strip()]
+    if not body_lines:
+        body_lines = [body_text.strip()]
+
+    body_paragraph = None
+
+    for p in doc.paragraphs:
+        txt = p.text
+
+        # Строка с номером и датой: "№ 420 от 25.11.2026"
+        if txt.strip().startswith("№") and "от" in txt:
+            _set_paragraph_text_preserve_format(p, f"№ {num_display} от {date_str}")
+            continue
+
+        # Основной текст служебной записки (абзац с выравниванием по ширине и красной строкой)
+        if body_paragraph is None and p.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY and txt.strip():
+            body_paragraph = p
+            _set_paragraph_text_preserve_format(p, f"\t{body_lines[0]}")
+            continue
+
+        # Строка должности: " Руководитель ивент-отдела ПРОФ.ИСПО"
+        if "ПРОФ.ИСПО" in txt and p.alignment == WD_ALIGN_PARAGRAPH.RIGHT:
+            _set_paragraph_text_preserve_format(p, f" {official_role}")
+            continue
+
+        # Строка подписи: " ________________ Д. Р. Шакирова"
+        if "____" in txt and p.alignment == WD_ALIGN_PARAGRAPH.RIGHT:
+            _set_paragraph_text_preserve_format(p, f" ________________ {signature_name}")
+            continue
+
+    # Если пользователь ввёл несколько абзацев, добавляем остальные сразу после основного
+    if body_paragraph is not None and len(body_lines) > 1:
+        anchor = body_paragraph
+        for extra_line in body_lines[1:]:
+            anchor = _insert_paragraph_after(anchor, f"\t{extra_line}")
 
     buf = io.BytesIO()
     doc.save(buf)
-    buf.seek(0)
-    filename = f"Служебная_записка_{date_str}.docx"
-    return filename, buf
+    return buf.getvalue()
+
+
+def _call_apps_script(payload: dict, timeout: int = 30) -> dict:
+    """Выполняет POST-запрос к Google Apps Script Web App."""
+    if not MEMO_SCRIPT_URL:
+        return {"ok": False, "error": "MEMO_SCRIPT_URL не настроен в .env"}
+
+    if MEMO_SCRIPT_SECRET:
+        payload = {**payload, "secret": MEMO_SCRIPT_SECRET}
+
+    resp = requests.post(
+        MEMO_SCRIPT_URL,
+        json=payload,
+        timeout=timeout,
+        allow_redirects=True,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def get_next_memo_number() -> tuple[int | None, str | None]:
+    """Запрашивает следующий номер служебной записки (последний + 1) из Google Таблицы."""
+    if not MEMO_SCRIPT_URL:
+        return None, "MEMO_SCRIPT_URL не задан в .env"
+    try:
+        data = _call_apps_script({"action": "get_next_number"}, timeout=15)
+        if data.get("ok") and data.get("next_number") is not None:
+            return int(data["next_number"]), None
+        return None, data.get("error", "Неизвестная ошибка скрипта")
+    except Exception as e:
+        logger.error(f"Ошибка получения номера служебки из Google Sheets: {e}")
+        return None, str(e)
+
+
+def upload_memo_and_log(
+    number: int | str,
+    purpose: str,
+    date_str: str,
+    room: str,
+    filename: str,
+    doc_bytes: bytes,
+) -> tuple[str | None, str | None]:
+    """Загружает .docx на Google Диск и добавляет строку в Google Таблицу."""
+    if not MEMO_SCRIPT_URL:
+        return None, "MEMO_SCRIPT_URL не задан в .env"
+    try:
+        payload = {
+            "action": "upload_and_log",
+            "number": number,
+            "purpose": purpose,
+            "date": date_str,
+            "room": room,
+            "filename": filename,
+            "file_base64": base64.b64encode(doc_bytes).decode("ascii"),
+        }
+        data = _call_apps_script(payload, timeout=40)
+        if data.get("ok"):
+            return data.get("file_url"), None
+        return None, data.get("error", "Неизвестная ошибка загрузки")
+    except Exception as e:
+        logger.error(f"Ошибка загрузки служебки в Google Drive / Sheets: {e}")
+        return None, str(e)
+
+
+def create_and_sync_empty_memo(
+    purpose: str,
+    body_text: str,
+    sender_first_name: str,
+    sender_last_name: str,
+    sender_role: str,
+    room: str = "",
+) -> dict:
+    """
+    Полный цикл создания служебной записки:
+    1. Получает следующий номер из Google Таблицы (если подключён скрипт).
+    2. Генерирует .docx по фирменному бланку.
+    3. Загружает файл на Google Диск и записывает строку со ссылкой в таблицу.
+    """
+    date_str = datetime.now().strftime("%d.%m.%Y")
+    memo_number, num_err = get_next_memo_number()
+
+    doc_bytes = generate_memo_from_blank(
+        memo_number=memo_number,
+        date_str=date_str,
+        body_text=body_text,
+        sender_first_name=sender_first_name,
+        sender_last_name=sender_last_name,
+        sender_role=sender_role,
+    )
+
+    safe_purpose = sanitize_filename(purpose)
+    if memo_number is not None:
+        filename = f"_{safe_purpose} {memo_number}.docx"
+    else:
+        filename = f"_{safe_purpose}_{date_str}.docx"
+
+    file_url = None
+    sync_error = num_err
+    google_synced = False
+
+    if MEMO_SCRIPT_URL and memo_number is not None:
+        file_url, upload_err = upload_memo_and_log(
+            number=memo_number,
+            purpose=purpose,
+            date_str=date_str,
+            room=room,
+            filename=filename,
+            doc_bytes=doc_bytes,
+        )
+        if file_url:
+            google_synced = True
+            sync_error = None
+        else:
+            sync_error = upload_err
+
+    return {
+        "filename": filename,
+        "doc_bytes": doc_bytes,
+        "memo_number": memo_number,
+        "date_str": date_str,
+        "file_url": file_url,
+        "google_synced": google_synced,
+        "google_error": sync_error,
+    }

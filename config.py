@@ -25,6 +25,10 @@ if GENERAL_TOPIC_ID:
 # Путь к базе данных SQLite
 DATABASE_PATH = os.getenv("DATABASE_PATH", "bot_database.db")
 
+# URL веб-приложения Google Apps Script для учёта и загрузки служебных записок
+MEMO_SCRIPT_URL = os.getenv("MEMO_SCRIPT_URL", "").strip()
+MEMO_SCRIPT_SECRET = os.getenv("MEMO_SCRIPT_SECRET", "").strip()
+
 # Список из 11 официальных должностей
 ROLES = [
     "Председатель",

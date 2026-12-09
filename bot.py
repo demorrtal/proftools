@@ -92,8 +92,11 @@ def format_agenda_list(raw_text: str) -> str:
         return raw_text
     return "\n".join(formatted_items)
 
-def notify_memo_recipients(author_user_id: int, filename: str, doc_bytes: bytes, caption: str):
-    """Отправляет копию созданной служебной записки Председателю, 1-му заместителю и Секретарю (без дублей)."""
+def notify_memo_recipients(author_user_id: int, author_role: str, filename: str, doc_bytes: bytes, caption: str):
+    """Отправляет копию созданной служебной записки Председателю, 1-му заместителю и Секретарю (без дублей).
+    Если служебку создал сам Председатель — никому уведомления не отправляются."""
+    if author_role == "Председатель":
+        return
     import io
     recipients = db.get_users_by_roles(MEMO_NOTIFY_ROLES)
     notified_ids = {author_user_id}
@@ -1240,7 +1243,7 @@ def handle_text_messages(message: types.Message):
                 f"{target_date_line}"
                 f"{sync_info}"
             )
-            notify_memo_recipients(user_id, result["filename"], result["doc_bytes"], notify_caption)
+            notify_memo_recipients(user_id, sender_role, result["filename"], result["doc_bytes"], notify_caption)
         except Exception as e:
             logger.error(f"Ошибка генерации служебной записки: {e}", exc_info=True)
             bot.send_message(
@@ -1439,7 +1442,7 @@ def handle_text_messages(message: types.Message):
                 f"🗓 <b>На дату:</b> {target_date} ({memos.format_time_range(time_range)})\n"
                 f"{sync_info}"
             )
-            notify_memo_recipients(user_id, result["filename"], result["doc_bytes"], notify_caption)
+            notify_memo_recipients(user_id, sender_role, result["filename"], result["doc_bytes"], notify_caption)
         except Exception as e:
             logger.error(f"Ошибка генерации служебной записки на бронь кабинета: {e}", exc_info=True)
             bot.send_message(

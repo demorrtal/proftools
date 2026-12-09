@@ -18,6 +18,7 @@
  *    MEMO_SCRIPT_URL=https://script.google.com/macros/s/.../exec
  */
 
+const SPREADSHEET_ID = "15mhMtSCIKd62Yn_ppGDzVrolk9FcHPGg_1YP-yA23GE";
 const FOLDER_ID = "1FntsffxGxbkRcNEjz9s2z6Qyr4sDk3mo";
 // Необязательный секретный ключ (если зададите здесь — укажите такой же в .env как MEMO_SCRIPT_SECRET)
 const SECRET_TOKEN = "";
@@ -57,7 +58,7 @@ function doPost(e) {
       return jsonResponse({ ok: false, error: "Invalid secret token" });
     }
 
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+    const sheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheets()[0];
     const action = data.action || "";
 
     if (action === "get_next_number") {
@@ -86,7 +87,9 @@ function doPost(e) {
 
       const folder = DriveApp.getFolderById(FOLDER_ID);
       const file = folder.createFile(blob);
-      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      try {
+        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      } catch (shareErr) {}
       const fileUrl = file.getUrl();
 
       // Столбцы: номер | На что | Дата | кабинет | ссылка

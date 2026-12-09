@@ -59,17 +59,25 @@ def sanitize_filename(name: str, max_len: int = 60) -> str:
     return cleaned or "Служебная записка"
 
 
+def _run_has_non_text_content(run) -> bool:
+    """Проверяет, содержит ли run встроенные объекты (текстовые блоки, рисунки, фигуры)."""
+    xml = run._r.xml
+    return any(tag in xml for tag in ("w:drawing", "mc:AlternateContent", "w:pict", "w:object", "txbxContent"))
+
+
 def _set_paragraph_text_preserve_format(paragraph, new_text: str, font_name: str = "Times New Roman", font_size_pt: float = 12.0):
-    """Заменяет текст параграфа, сохраняя форматирование первого run (или задавая Times New Roman)."""
-    if paragraph.runs:
-        first_run = paragraph.runs[0]
+    """Заменяет текст параграфа, сохраняя форматирование и НЕ удаляя привязанные текстовые блоки/картинки."""
+    text_runs = [r for r in paragraph.runs if not _run_has_non_text_content(r)]
+    if text_runs:
+        first_run = text_runs[0]
         first_run.text = new_text
         if not first_run.font.name:
             first_run.font.name = font_name
         if not first_run.font.size:
             first_run.font.size = Pt(font_size_pt)
-        for run in paragraph.runs[1:]:
-            run.text = ""
+        for run in text_runs[1:]:
+            if run.text:
+                run.text = ""
     else:
         run = paragraph.add_run(new_text)
         run.font.name = font_name

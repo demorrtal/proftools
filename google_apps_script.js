@@ -20,6 +20,8 @@
 
 const SPREADSHEET_ID = "15mhMtSCIKd62Yn_ppGDzVrolk9FcHPGg_1YP-yA23GE";
 const FOLDER_ID = "1FntsffxGxbkRcNEjz9s2z6Qyr4sDk3mo";
+// ID папки на Google Диске для сохранения протоколов собраний
+const PROTOCOL_FOLDER_ID = "1_kA-S84j46re6mJrsqJg7iGB36cQBU6f";
 // Необязательный секретный ключ (если зададите здесь — укажите такой же в .env как MEMO_SCRIPT_SECRET)
 const SECRET_TOKEN = "";
 
@@ -100,6 +102,31 @@ function doPost(e) {
         ok: true,
         number: number,
         file_url: fileUrl,
+        file_id: file.getId()
+      });
+    }
+
+    if (action === "upload_protocol") {
+      const filename = data.filename || ("Протокол_" + Utilities.formatDate(new Date(), "Europe/Moscow", "dd.MM.yyyy") + ".docx");
+      const fileBase64 = data.file_base64 || "";
+      if (!fileBase64) {
+        return jsonResponse({ ok: false, error: "Missing file_base64" });
+      }
+      const bytes = Utilities.base64Decode(fileBase64);
+      const blob = Utilities.newBlob(
+        bytes,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename
+      );
+      const targetFolderId = PROTOCOL_FOLDER_ID || FOLDER_ID;
+      const folder = DriveApp.getFolderById(targetFolderId);
+      const file = folder.createFile(blob);
+      try {
+        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      } catch (shareErr) {}
+      return jsonResponse({
+        ok: true,
+        file_url: file.getUrl(),
         file_id: file.getId()
       });
     }

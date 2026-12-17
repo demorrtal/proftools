@@ -29,6 +29,10 @@ DATABASE_PATH = os.getenv("DATABASE_PATH", "bot_database.db")
 MEMO_SCRIPT_URL = os.getenv("MEMO_SCRIPT_URL", "").strip()
 MEMO_SCRIPT_SECRET = os.getenv("MEMO_SCRIPT_SECRET", "").strip()
 
+# Ключ Google AI Studio (Gemini API) для расшифровки аудио и генерации протоколов собраний
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+
 # Список из 11 официальных должностей
 ROLES = [
     "Председатель",
@@ -55,3 +59,6 @@ LEADERSHIP_ROLES = ["Председатель", "1-й заместитель"]
 
 # Должности, которым приходят копии всех созданных служебных записок (помимо автора)
 MEMO_NOTIFY_ROLES = ["Председатель", "1-й заместитель", "Секретарь"]
+
+# Должности с правами создания протоколов собраний профбюро
+PROTOCOL_ROLES = ["Председатель", "Секретарь"]

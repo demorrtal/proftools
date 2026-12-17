@@ -8,10 +8,11 @@ from datetime import datetime, timedelta
 import telebot
 from telebot import types
 
-from config import BOT_TOKEN, ROLES, ADMIN_ROLES, CLEANING_ROLES, GENERAL_CHAT_ID, LEADERSHIP_ROLES, MEMO_NOTIFY_ROLES
+from config import BOT_TOKEN, ROLES, ADMIN_ROLES, CLEANING_ROLES, GENERAL_CHAT_ID, LEADERSHIP_ROLES, MEMO_NOTIFY_ROLES, PROTOCOL_ROLES
 import database as db
 import keyboards
 import memos
+import protocols
 from scheduler import start_scheduler_thread, send_notification
 
 logging.basicConfig(
@@ -114,6 +115,66 @@ def notify_memo_recipients(author_user_id: int, author_role: str, filename: str,
             )
         except Exception as err:
             logger.warning(f"Не удалось отправить копию служебки пользователю {uid} ({u.get('role')}): {err}")
+
+def _finish_and_send_protocol(chat_id: int, user_id: int, state_data: dict, transcript: str | None = None):
+    """Генерирует .docx протокола, загружает на Google Диск и отправляет пользователю."""
+    import io
+    user = db.get_user(user_id)
+    user_role = user["role"] if user else ""
+    is_admin = user_role in ADMIN_ROLES
+
+    agenda = state_data.get("agenda", "")
+    meeting_time = state_data.get("meeting_time", datetime.now().strftime("%d.%m.%Y"))
+    meeting_place = state_data.get("meeting_place", "Кабинет ПРОФ.ИСПО")
+    team_members = db.get_all_users()
+
+    wait_msg = bot.send_message(
+        chat_id,
+        "⏳ <b>Формирую протокол собрания...</b>\n"
+        "Заполняю бланк ПРОФ.ИСПО и сохраняю документ на Google Диск."
+    )
+
+    try:
+        result = protocols.create_and_sync_protocol(
+            agenda=agenda,
+            meeting_time=meeting_time,
+            meeting_place=meeting_place,
+            team_members=team_members,
+            transcript=transcript,
+        )
+
+        try:
+            bot.delete_message(chat_id, wait_msg.message_id)
+        except Exception:
+            pass
+
+        mode_label = "По расшифровке" if transcript else "Сгенерирован по повестке"
+        ai_note = "" if result["ai_used"] else f"\n⚠️ <i>ИИ не использован ({result['ai_error']}) — создан базовый шаблон.</i>"
+        if result["file_url"]:
+            drive_info = f"🔗 <b>Google Диск:</b> {result['file_url']}"
+        else:
+            drive_info = f"⚠️ <i>Не удалось загрузить на Google Диск ({result.get('drive_error') or 'не настроен скрипт'}).</i>"
+
+        caption = (
+            f"✅ <b>Протокол собрания готов!</b>\n\n"
+            f"⚙️ <b>Режим:</b> {mode_label}\n"
+            f"{drive_info}{ai_note}"
+        )
+
+        doc_buf = io.BytesIO(result["doc_bytes"])
+        bot.send_document(
+            chat_id=chat_id,
+            document=(result["filename"], doc_buf),
+            caption=caption,
+            reply_markup=keyboards.get_main_menu(is_admin, user_role),
+        )
+    except Exception as e:
+        logger.error(f"Ошибка создания протокола: {e}", exc_info=True)
+        bot.send_message(
+            chat_id,
+            f"⚠️ Не удалось сформировать протокол: {e}",
+            reply_markup=keyboards.get_main_menu(is_admin, user_role),
+        )
 
 # ==========================================
 # 1. СТАРТ И РЕГИСТРАЦИЯ
@@ -362,6 +423,42 @@ def handle_memo_menu(message: types.Message):
         "• <b>Пустой шаблон</b> — вы сами вводите текст, а бот оформит готовый документ Word (<code>.docx</code>)\n"
         "• <b>Бронь кабинета</b> — пошаговое заполнение служебки на предоставление доступа к аудитории",
         reply_markup=keyboards.get_memo_templates_keyboard()
+    )
+
+@bot.message_handler(func=lambda msg: msg.text == "📑 Протокол собрания" or msg.text == "/protocol")
+def handle_protocol_menu(message: types.Message):
+    if message.chat.type in ["group", "supergroup"]:
+        bot.send_message(
+            message.chat.id,
+            "⚠️ Создавать протоколы собраний необходимо в личных сообщениях с ботом.",
+            reply_markup=types.ReplyKeyboardRemove()
+        )
+        return
+
+    user = db.get_user(message.from_user.id)
+    if not user or user["role"] not in PROTOCOL_ROLES:
+        bot.send_message(
+            message.chat.id,
+            "⛔ Создавать протоколы собраний могут только <b>Председатель</b> и <b>Секретарь</b>."
+        )
+        return
+
+    latest = db.get_latest_meeting()
+    if latest:
+        preview = (
+            f"\n\n📌 <b>Последнее собрание в базе:</b>\n"
+            f"— Время: {latest['meeting_time']}\n"
+            f"— Место: {latest['meeting_place']}\n"
+            f"— Повестка:\n{latest['agenda']}"
+        )
+    else:
+        preview = "\n\n<i>Пока нет сохранённых собраний из команды /meeting — введите повестку вручную.</i>"
+
+    bot.send_message(
+        message.chat.id,
+        f"📑 <b>Создание протокола собрания профбюро</b>\n\n"
+        f"<b>Шаг 1 из 2: Повестка собрания</b>{preview}",
+        reply_markup=keyboards.get_protocol_agenda_keyboard(has_last_meeting=bool(latest))
     )
 
 @bot.message_handler(content_types=["new_chat_members"])
@@ -1121,6 +1218,18 @@ def handle_text_messages(message: types.Message):
 
         user_states.pop(user_id, None)
 
+        # Сохраняем собрание в базу, чтобы потом подтягивать повестку в протокол
+        try:
+            db.save_meeting(
+                meeting_time=data["meeting_time"],
+                meeting_place=data["meeting_place"],
+                agenda=agenda_list,
+                creator_id=user_id,
+                creator_name=f"{creator_name} ({creator_role})",
+            )
+        except Exception as m_err:
+            logger.warning(f"Не удалось сохранить собрание в БД: {m_err}")
+
         # Рассылка оповещения в группу команды и всем участникам в ЛС
         send_notification(bot, "ALL", meeting_msg)
 
@@ -1451,6 +1560,145 @@ def handle_text_messages(message: types.Message):
                 reply_markup=keyboards.get_main_menu(is_admin, sender_role),
             )
         return
+
+    # --- Протокол собрания ---
+
+    # Ручной ввод повестки собрания
+    elif step == "waiting_protocol_agenda":
+        if len(text) < 3:
+            bot.send_message(message.chat.id, "⚠️ Введите пункты повестки собрания:")
+            return
+        agenda_formatted = format_agenda_list(text)
+        data["agenda"] = agenda_formatted
+        data.setdefault("meeting_time", datetime.now().strftime("%d.%m.%Y"))
+        data.setdefault("meeting_place", "Кабинет ПРОФ.ИСПО")
+        user_states[user_id] = {"step": "waiting_protocol_mode", "data": data}
+        bot.send_message(
+            message.chat.id,
+            f"✅ <b>Повестка принята:</b>\n{agenda_formatted}\n\n"
+            "<b>Шаг 2 из 2: Как заполнить протокол?</b>\n"
+            "• <b>🤖 Сгенерировать по повестке (ИИ)</b> — бот сам оформит ход обсуждения и решения\n"
+            "• <b>🎙️ По аудиозаписи или расшифровке</b> — отправьте голосовое, аудиофайл или текст расшифровки",
+            reply_markup=keyboards.get_protocol_mode_keyboard()
+        )
+        return
+
+    # Получение текстовой расшифровки собрания
+    elif step == "waiting_protocol_source":
+        if len(text) < 10:
+            bot.send_message(
+                message.chat.id,
+                "⚠️ Расшифровка слишком короткая. Отправьте голосовое сообщение, аудиофайл, .txt/.docx файл или текст расшифровки:"
+            )
+            return
+        state_data = dict(data)
+        user_states.pop(user_id, None)
+        _finish_and_send_protocol(message.chat.id, user_id, state_data, transcript=text)
+        return
+
+@bot.message_handler(content_types=["voice", "audio", "document"])
+def handle_protocol_media(message: types.Message):
+    """Принимает голосовое сообщение, аудиофайл или документ с расшифровкой для протокола."""
+    if message.chat.type in ["group", "supergroup"]:
+        return
+
+    user_id = message.from_user.id
+    state_info = user_states.get(user_id)
+    if not state_info or state_info.get("step") != "waiting_protocol_source":
+        return
+
+    state_data = dict(state_info.get("data", {}))
+    user = db.get_user(user_id)
+    user_role = user["role"] if user else ""
+    is_admin = user_role in ADMIN_ROLES
+
+    try:
+        file_id = None
+        mime_type = "audio/ogg"
+        is_audio = False
+        file_name = ""
+
+        if message.voice:
+            file_id = message.voice.file_id
+            mime_type = message.voice.mime_type or "audio/ogg"
+            is_audio = True
+        elif message.audio:
+            file_id = message.audio.file_id
+            mime_type = message.audio.mime_type or "audio/mpeg"
+            is_audio = True
+        elif message.document:
+            file_id = message.document.file_id
+            file_name = (message.document.file_name or "").lower()
+            mime_type = message.document.mime_type or ""
+            if mime_type.startswith("audio/") or file_name.endswith((".mp3", ".ogg", ".oga", ".wav", ".m4a", ".aac", ".flac")):
+                is_audio = True
+                if not mime_type:
+                    ext_map = {
+                        ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4",
+                        ".ogg": "audio/ogg", ".oga": "audio/ogg", ".aac": "audio/aac", ".flac": "audio/flac",
+                    }
+                    for ext, mt in ext_map.items():
+                        if file_name.endswith(ext):
+                            mime_type = mt
+                            break
+            elif not file_name.endswith((".txt", ".docx")):
+                bot.send_message(
+                    message.chat.id,
+                    "⚠️ Поддерживаются голосовые, аудиофайлы (`.mp3`, `.m4a`, `.ogg`, `.wav`), а также текстовые файлы `.txt` и `.docx`."
+                )
+                return
+
+        if not file_id:
+            return
+
+        user_states.pop(user_id, None)
+        file_info = bot.get_file(file_id)
+        downloaded = bot.download_file(file_info.file_path)
+
+        transcript_text = ""
+        if is_audio:
+            trans_msg = bot.send_message(
+                message.chat.id,
+                "🎙️ <b>Аудио получено!</b> Расшифровываю запись через Google AI Studio (Gemini)..."
+            )
+            transcript_text = protocols.transcribe_audio_with_gemini(downloaded, mime_type=mime_type)
+            try:
+                bot.delete_message(message.chat.id, trans_msg.message_id)
+            except Exception:
+                pass
+
+            # Отправляем саму расшифровку файлом .txt, чтобы можно было сохранить/проверить
+            import io
+            txt_buf = io.BytesIO(transcript_text.encode("utf-8"))
+            bot.send_document(
+                chat_id=message.chat.id,
+                document=(f"Расшифровка_{datetime.now().strftime('%d.%m.%Y')}.txt", txt_buf),
+                caption="📝 <b>Расшифровка аудио готова!</b> Теперь заполняю протокол..."
+            )
+        elif file_name.endswith(".docx"):
+            import io
+            from docx import Document
+            doc_in = Document(io.BytesIO(downloaded))
+            transcript_text = "\n".join(p.text for p in doc_in.paragraphs if p.text.strip())
+        else:
+            transcript_text = downloaded.decode("utf-8", errors="replace").strip()
+
+        if not transcript_text:
+            bot.send_message(
+                message.chat.id,
+                "⚠️ Не удалось извлечь текст из файла.",
+                reply_markup=keyboards.get_main_menu(is_admin, user_role)
+            )
+            return
+
+        _finish_and_send_protocol(message.chat.id, user_id, state_data, transcript=transcript_text)
+    except Exception as e:
+        logger.error(f"Ошибка обработки медиа для протокола: {e}", exc_info=True)
+        bot.send_message(
+            message.chat.id,
+            f"⚠️ Ошибка при обработке файла/аудио: {e}",
+            reply_markup=keyboards.get_main_menu(is_admin, user_role)
+        )
 
 # ==========================================
 # 6. ИНЛАЙН КНОПКИ (CALLBACKS)
@@ -1968,6 +2216,103 @@ def handle_callbacks(call: types.CallbackQuery):
         bot.answer_callback_query(call.id)
         return
 
+    # Колбэки создания протокола собрания
+    if data_str.startswith("proto:"):
+        action = data_str.split(":", 1)[1]
+        user = db.get_user(user_id)
+        if not user or user["role"] not in PROTOCOL_ROLES:
+            bot.answer_callback_query(call.id, "⛔ Доступно только Председателю и Секретарю.", show_alert=True)
+            return
+
+        if action == "cancel":
+            user_states.pop(user_id, None)
+            try:
+                bot.delete_message(call.message.chat.id, call.message.message_id)
+            except Exception:
+                pass
+            bot.answer_callback_query(call.id, "Отменено.")
+            return
+
+        if action == "agenda_last":
+            latest = db.get_latest_meeting()
+            if not latest:
+                bot.answer_callback_query(call.id, "В базе нет сохранённых собраний. Введите повестку вручную.", show_alert=True)
+                return
+
+            user_states[user_id] = {
+                "step": "waiting_protocol_mode",
+                "data": {
+                    "agenda": latest["agenda"],
+                    "meeting_time": latest["meeting_time"],
+                    "meeting_place": latest["meeting_place"],
+                }
+            }
+            try:
+                bot.delete_message(call.message.chat.id, call.message.message_id)
+            except Exception:
+                pass
+            bot.send_message(
+                call.message.chat.id,
+                f"📋 <b>Подтянута повестка последнего собрания:</b>\n"
+                f"— Время: {latest['meeting_time']}\n"
+                f"— Место: {latest['meeting_place']}\n\n"
+                f"{latest['agenda']}\n\n"
+                "<b>Шаг 2 из 2: Как заполнить протокол?</b>",
+                reply_markup=keyboards.get_protocol_mode_keyboard()
+            )
+            bot.answer_callback_query(call.id)
+            return
+
+        if action == "agenda_manual":
+            user_states[user_id] = {"step": "waiting_protocol_agenda", "data": {}}
+            try:
+                bot.delete_message(call.message.chat.id, call.message.message_id)
+            except Exception:
+                pass
+            bot.send_message(
+                call.message.chat.id,
+                "✏️ <b>Введите пункты повестки собрания</b> (каждый пункт с новой строки или через точку с запятой):",
+                reply_markup=keyboards.get_cancel_keyboard()
+            )
+            bot.answer_callback_query(call.id)
+            return
+
+        if action == "mode_ai":
+            state_info = user_states.get(user_id)
+            if not state_info or not state_info.get("data", {}).get("agenda"):
+                bot.answer_callback_query(call.id, "Сначала выберите или введите повестку.", show_alert=True)
+                return
+            state_data = dict(state_info["data"])
+            user_states.pop(user_id, None)
+            try:
+                bot.delete_message(call.message.chat.id, call.message.message_id)
+            except Exception:
+                pass
+            bot.answer_callback_query(call.id, "Генерирую протокол...")
+            _finish_and_send_protocol(call.message.chat.id, user_id, state_data, transcript=None)
+            return
+
+        if action == "mode_transcript":
+            state_info = user_states.get(user_id)
+            if not state_info or not state_info.get("data", {}).get("agenda"):
+                bot.answer_callback_query(call.id, "Сначала выберите или введите повестку.", show_alert=True)
+                return
+            state_info["step"] = "waiting_protocol_source"
+            try:
+                bot.delete_message(call.message.chat.id, call.message.message_id)
+            except Exception:
+                pass
+            bot.send_message(
+                call.message.chat.id,
+                "🎙️ <b>Отправьте аудиозапись или расшифровку собрания</b>\n\n"
+                "Вы можете прислать:\n"
+                "• <b>Голосовое сообщение</b> или <b>аудиофайл</b> (<code>.mp3</code>, <code>.m4a</code>, <code>.ogg</code>, <code>.wav</code>) — бот сам расшифрует аудио и заполнит протокол;\n"
+                "• <b>Текст расшифровки</b> сообщением или файлом <code>.txt</code> / <code>.docx</code>.",
+                reply_markup=keyboards.get_cancel_keyboard()
+            )
+            bot.answer_callback_query(call.id)
+            return
+
 # ==========================================
 # ТОЧКА ВХОДА
 # ==========================================
@@ -1983,6 +2328,7 @@ if __name__ == "__main__":
                 types.BotCommand("start", "Главное меню"),
                 types.BotCommand("my_tasks", "Мои задачи"),
                 types.BotCommand("memo", "Создать служебную записку"),
+                types.BotCommand("protocol", "Протокол собрания (Председатель/Секретарь)"),
                 types.BotCommand("meeting", "Назначить собрание (Руководство)"),
                 types.BotCommand("all", "Отметить всех в чате (Руководство)"),
                 types.BotCommand("tasks", "Список задач (Председатель)"),

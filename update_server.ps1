@@ -55,6 +55,7 @@ $FilesToUpload = @(
     "database.py",
     "keyboards.py",
     "memos.py",
+    "protocols.py",
     "scheduler.py",
     "requirements.txt",
     "manage.sh"

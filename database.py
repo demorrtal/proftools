@@ -83,6 +83,18 @@ def init_db():
                 created_at TEXT NOT NULL
             )
         """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS meetings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                meeting_time TEXT NOT NULL,
+                meeting_place TEXT NOT NULL,
+                agenda TEXT NOT NULL,
+                creator_id INTEGER NOT NULL,
+                creator_name TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
         conn.commit()
     logger.info("База данных SQLite успешно инициализирована.")
 
@@ -357,3 +369,25 @@ def delete_forum_topic(thread_id: int):
         cursor = conn.cursor()
         cursor.execute("DELETE FROM forum_topics WHERE thread_id = ?", (thread_id,))
         conn.commit()
+
+# --- Собрания профбюро (для подтягивания повестки в протокол) ---
+
+def save_meeting(meeting_time: str, meeting_place: str, agenda: str, creator_id: int, creator_name: str) -> int:
+    """Сохранить назначенное собрание и его повестку в базу"""
+    now = datetime.now().isoformat()
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO meetings (meeting_time, meeting_place, agenda, creator_id, creator_name, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (meeting_time, meeting_place, agenda, creator_id, creator_name, now))
+        conn.commit()
+        return cursor.lastrowid
+
+def get_latest_meeting():
+    """Получить последнее назначенное собрание (для подтягивания повестки в протокол)"""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM meetings ORDER BY id DESC LIMIT 1")
+        row = cursor.fetchone()
+        return dict(row) if row else None

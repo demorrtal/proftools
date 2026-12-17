@@ -1,19 +1,25 @@
 from telebot import types
-from config import ROLES, LEADERSHIP_ROLES
+from config import ROLES, LEADERSHIP_ROLES, PROTOCOL_ROLES
 
 def get_main_menu(is_admin: bool = False, role: str = "") -> types.ReplyKeyboardMarkup:
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
     can_lead = is_admin or (role in LEADERSHIP_ROLES)
+    can_protocol = is_admin or (role in PROTOCOL_ROLES)
     if is_admin:
         markup.row(types.KeyboardButton("➕ Новая задача"), types.KeyboardButton("📋 Список задач"))
-        markup.row(types.KeyboardButton("📢 Собрание"), types.KeyboardButton("📌 Мои задачи"))
-        markup.row(types.KeyboardButton("📝 Служебная записка"), types.KeyboardButton("✅ Выполненные задачи"))
-        markup.row(types.KeyboardButton("🧹 График уборки"), types.KeyboardButton("📊 План работы профбюро"))
-        markup.row(types.KeyboardButton("👤 Мой профиль"), types.KeyboardButton("👥 Список команды"))
-        markup.row(types.KeyboardButton("🗑️ Снять с должности"), types.KeyboardButton("📌 Тема в группе (ВСЕ)"))
-        markup.row(types.KeyboardButton("➕ Добавить в группу"))
+        markup.row(types.KeyboardButton("📢 Собрание"), types.KeyboardButton("📑 Протокол собрания"))
+        markup.row(types.KeyboardButton("📌 Мои задачи"), types.KeyboardButton("📝 Служебная записка"))
+        markup.row(types.KeyboardButton("✅ Выполненные задачи"), types.KeyboardButton("🧹 График уборки"))
+        markup.row(types.KeyboardButton("📊 План работы профбюро"), types.KeyboardButton("👤 Мой профиль"))
+        markup.row(types.KeyboardButton("👥 Список команды"), types.KeyboardButton("🗑️ Снять с должности"))
+        markup.row(types.KeyboardButton("📌 Тема в группе (ВСЕ)"), types.KeyboardButton("➕ Добавить в группу"))
     elif can_lead:
         markup.row(types.KeyboardButton("📢 Собрание"), types.KeyboardButton("📌 Мои задачи"))
+        markup.row(types.KeyboardButton("📝 Служебная записка"), types.KeyboardButton("🧹 График уборки"))
+        markup.row(types.KeyboardButton("📊 План работы профбюро"), types.KeyboardButton("👤 Мой профиль"))
+        markup.row(types.KeyboardButton("👥 Список команды"))
+    elif can_protocol:
+        markup.row(types.KeyboardButton("📌 Мои задачи"), types.KeyboardButton("📑 Протокол собрания"))
         markup.row(types.KeyboardButton("📝 Служебная записка"), types.KeyboardButton("🧹 График уборки"))
         markup.row(types.KeyboardButton("📊 План работы профбюро"), types.KeyboardButton("👤 Мой профиль"))
         markup.row(types.KeyboardButton("👥 Список команды"))
@@ -172,5 +178,30 @@ def get_memo_address_keyboard() -> types.InlineKeyboardMarkup:
     markup.add(
         types.InlineKeyboardButton(text="📍 пр. Энгельса, 23", callback_data="memo_addr:engels23"),
         types.InlineKeyboardButton(text="📍 пр. Приморский, 63", callback_data="memo_addr:primorsky63"),
+    )
+    return markup
+
+
+def get_protocol_agenda_keyboard(has_last_meeting: bool = False) -> types.InlineKeyboardMarkup:
+    """Выбор источника повестки для протокола собрания"""
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    if has_last_meeting:
+        markup.add(
+            types.InlineKeyboardButton(text="📋 Подтянуть последнюю повестку собрания", callback_data="proto:agenda_last")
+        )
+    markup.add(
+        types.InlineKeyboardButton(text="✏️ Ввести повестку вручную", callback_data="proto:agenda_manual"),
+        types.InlineKeyboardButton(text="❌ Отмена", callback_data="proto:cancel"),
+    )
+    return markup
+
+
+def get_protocol_mode_keyboard() -> types.InlineKeyboardMarkup:
+    """Выбор способа заполнения протокола собрания"""
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    markup.add(
+        types.InlineKeyboardButton(text="🤖 Сгенерировать протокол по повестке (ИИ)", callback_data="proto:mode_ai"),
+        types.InlineKeyboardButton(text="🎙️ По аудиозаписи или расшифровке", callback_data="proto:mode_transcript"),
+        types.InlineKeyboardButton(text="❌ Отмена", callback_data="proto:cancel"),
     )
     return markup

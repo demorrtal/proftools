@@ -31,7 +31,7 @@ MEMO_SCRIPT_SECRET = os.getenv("MEMO_SCRIPT_SECRET", "").strip()
 
 # Ключ Google AI Studio (Gemini API) для расшифровки аудио и генерации протоколов собраний
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 
 # Список из 11 официальных должностей
 ROLES = [

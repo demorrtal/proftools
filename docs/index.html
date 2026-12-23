@@ -5,31 +5,45 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>ПРОФ.ИСПО — Мини-приложение</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./styles.css?v=10">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Raleway:ital,wght@0,200;0,300;0,400;0,600;0,800;0,900;1,200;1,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css?v=12">
 </head>
 <body>
+  <!-- Фирменная лёгкая текстура шума (Гайдлайн 2026, стр. 25) -->
+  <div class="brand-noise" aria-hidden="true"></div>
+
   <div id="app">
-    <!-- Шапка -->
+    <!-- Шапка с эффектом матового стекла -->
     <header class="app-header">
       <div class="user-profile" id="headerProfileBtn">
         <div class="user-avatar" id="userAvatar">П</div>
         <div class="user-meta">
           <div class="user-name" id="userName">Загрузка…</div>
-          <div class="user-role-badge" id="userRoleBadge">ПРОФ.ИСПО</div>
+          <div class="user-role-badge" id="userRoleBadge">проф.испо</div>
         </div>
       </div>
-      <button class="icon-btn" id="refreshBtn" title="Обновить данные" aria-label="Обновить">
-        <svg class="nav-svg" style="width:18px;height:18px" viewBox="0 0 24 24">
-          <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
-          <polyline points="21 3 21 9 15 9"/>
+      <div class="header-actions">
+        <!-- Фирменный символ-обводка (4-лучевая звезда, Гайдлайн стр. 26) -->
+        <svg class="brand-spark" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2C12.8 7.6 16.4 11.2 22 12C16.4 12.8 12.8 16.4 12 22C11.2 16.4 7.6 12.8 2 12C7.6 11.2 11.2 7.6 12 2Z"/>
         </svg>
-      </button>
+        <button class="icon-btn" id="refreshBtn" title="Обновить данные" aria-label="Обновить">
+          <svg class="nav-svg" style="width:17px;height:17px" viewBox="0 0 24 24">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <polyline points="21 3 21 9 15 9"/>
+          </svg>
+        </button>
+      </div>
     </header>
 
     <!-- Состояние ошибки подключения / открытия вне Telegram -->
     <div id="fatalBanner" class="fatal-banner hidden">
-      <div class="fatal-mark"></div>
-      <div class="fatal-title" id="fatalTitle">Нет подключения к серверу</div>
+      <svg class="fatal-star" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 2C12.8 7.6 16.4 11.2 22 12C16.4 12.8 12.8 16.4 12 22C11.2 16.4 7.6 12.8 2 12C7.6 11.2 11.2 7.6 12 2Z"/>
+      </svg>
+      <div class="fatal-title" id="fatalTitle">НЕТ ПОДКЛЮЧЕНИЯ К СЕРВЕРУ</div>
       <div class="fatal-text" id="fatalText"></div>
       <button id="retryInitBtn" class="btn btn-primary">Повторить</button>
     </div>
@@ -39,13 +53,18 @@
 
       <!-- 1. ЗАДАЧИ -->
       <section id="tab-tasks" class="tab-pane active">
-        <div class="section-top-row">
-          <div class="filter-bar" id="tasksFilterBar">
-            <button class="filter-pill active" data-filter="my">Мои задачи</button>
-            <button class="filter-pill admin-only hidden" data-filter="active">Все активные</button>
-            <button class="filter-pill admin-only hidden" data-filter="completed">Выполненные</button>
+        <div class="page-head">
+          <div>
+            <div class="breadcrumb">проф.испо &gt; задачи</div>
+            <h1 class="page-title">ЗАДАЧИ</h1>
           </div>
           <button id="openCreateTaskBtn" class="btn btn-sm btn-primary admin-only hidden">+ Задача</button>
+        </div>
+
+        <div class="filter-bar" id="tasksFilterBar">
+          <button class="filter-pill active" data-filter="my">Мои задачи</button>
+          <button class="filter-pill admin-only hidden" data-filter="active">Все активные</button>
+          <button class="filter-pill admin-only hidden" data-filter="completed">Выполненные</button>
         </div>
 
         <div id="tasksList" class="stack-list">
@@ -55,6 +74,13 @@
 
       <!-- 2. ДОКУМЕНТЫ (Служебные записки + Протоколы) -->
       <section id="tab-docs" class="tab-pane">
+        <div class="page-head">
+          <div>
+            <div class="breadcrumb">проф.испо &gt; документы</div>
+            <h1 class="page-title">ДОКУМЕНТЫ</h1>
+          </div>
+        </div>
+
         <div class="segmented-control" id="docsModeSwitch">
           <button class="seg-btn active" data-doc-panel="memo">Служебная записка</button>
           <button class="seg-btn protocol-only hidden" data-doc-panel="protocol">Протокол собрания</button>
@@ -97,7 +123,7 @@
 
               <div class="form-group">
                 <label class="form-label">Время</label>
-                <input type="text" id="roomMemoTime" class="form-input" placeholder="17:00-20:00" required>
+                <input type="text" id="roomMemoTime" class="form-input" placeholder="17:00–20:00" required>
               </div>
 
               <div class="form-group">
@@ -142,11 +168,10 @@
         <div id="doc-panel-protocol" class="doc-panel hidden">
           <div class="card">
             <div class="card-header-row">
-              <h2 class="card-title">Протокол заседания профбюро</h2>
+              <h2 class="card-title">ПРОТОКОЛ ЗАСЕДАНИЯ</h2>
               <span class="pill-count" id="protoPresentCount">0 чел.</span>
             </div>
 
-            <!-- Общая шапка протокола -->
             <div class="form-row-2">
               <div class="form-group">
                 <label class="form-label">Номер протокола</label>
@@ -173,7 +198,6 @@
 
             <div class="divider"></div>
 
-            <!-- Выбор способа заполнения -->
             <div class="form-group">
               <label class="form-label">Способ заполнения протокола</label>
               <div class="sub-tabs sub-tabs-3" id="protoModeSwitch">
@@ -218,7 +242,7 @@
               </div>
             </form>
 
-            <!-- ВАРИАНТ 2: ИИ ПО ПОВЕСТКЕ (заполняет форму для проверки) -->
+            <!-- ВАРИАНТ 2: ИИ ПО ПОВЕСТКЕ -->
             <form id="protoAgendaAiForm" class="form-stack hidden">
               <div class="card-header-row">
                 <label class="form-label">Пункты повестки собрания</label>
@@ -231,7 +255,7 @@
               <button type="submit" id="parseProtoAgendaToFormBtn" class="btn btn-primary btn-block">Заполнить форму через ИИ</button>
             </form>
 
-            <!-- ВАРИАНТ 3: ИИ ПО РАСШИФРОВКЕ (разбирает в форму для проверки) -->
+            <!-- ВАРИАНТ 3: ИИ ПО РАСШИФРОВКЕ -->
             <form id="protoAiForm" class="form-stack hidden">
               <div class="form-group">
                 <label class="form-label">Аудиозапись (.mp3, .m4a, .ogg, .wav) или файл расшифровки (.txt, .docx)</label>
@@ -240,7 +264,7 @@
 
               <div class="form-group">
                 <label class="form-label">Или вставьте текст расшифровки собрания</label>
-                <textarea id="protoAiTranscript" class="form-input" rows="5" placeholder="Вставьте расшифровку собрания профбюро… ИИ разложит всё по пунктам и подставит актуальный состав профбюро."></textarea>
+                <textarea id="protoAiTranscript" class="form-input" rows="5" placeholder="Вставьте расшифровку собрания профбюро — ИИ разложит всё по пунктам и подставит актуальный состав профбюро."></textarea>
               </div>
 
               <div class="card-header-row">
@@ -261,9 +285,16 @@
 
       <!-- 3. СОБРАНИЯ И УБОРКА -->
       <section id="tab-events" class="tab-pane">
+        <div class="page-head">
+          <div>
+            <div class="breadcrumb">проф.испо &gt; события</div>
+            <h1 class="page-title">СОБЫТИЯ</h1>
+          </div>
+        </div>
+
         <div class="card">
           <div class="card-header-row">
-            <h2 class="card-title">Собрания</h2>
+            <h2 class="card-title">СОБРАНИЯ</h2>
             <button id="openMeetingModalBtn" class="btn btn-sm btn-primary leadership-only hidden">+ Назначить</button>
           </div>
           <div id="meetingsList" class="stack-list">
@@ -273,7 +304,7 @@
 
         <div class="card">
           <div class="card-header-row">
-            <h2 class="card-title">График уборки</h2>
+            <h2 class="card-title">ГРАФИК УБОРКИ</h2>
             <button id="openCleaningModalBtn" class="btn btn-sm btn-primary cleaning-only hidden">+ Дата</button>
           </div>
           <div id="cleaningList" class="stack-list">
@@ -284,11 +315,15 @@
 
       <!-- 4. КОМАНДА -->
       <section id="tab-team" class="tab-pane">
-        <div class="card">
-          <div class="card-header-row">
-            <h2 class="card-title">Команда ПРОФ.ИСПО</h2>
-            <span class="pill-count" id="teamCountBadge">0 / 11</span>
+        <div class="page-head">
+          <div>
+            <div class="breadcrumb">проф.испо &gt; состав</div>
+            <h1 class="page-title">КОМАНДА</h1>
           </div>
+          <span class="pill-count" id="teamCountBadge">0 / 11</span>
+        </div>
+
+        <div class="card">
           <div id="teamList" class="stack-list">
             <div class="empty-state">Загрузка команды…</div>
           </div>
@@ -297,23 +332,28 @@
 
       <!-- 5. ПРОФИЛЬ И НАСТРОЙКИ -->
       <section id="tab-info" class="tab-pane">
-        <div class="card">
-          <div class="card-header-row">
-            <h2 class="card-title">Мой профиль</h2>
-            <button id="editProfileBtn" class="btn btn-sm btn-secondary">Изменить</button>
+        <div class="page-head">
+          <div>
+            <div class="breadcrumb">проф.испо &gt; профиль</div>
+            <h1 class="page-title">ПРОФИЛЬ</h1>
           </div>
+          <button id="editProfileBtn" class="btn btn-sm btn-secondary">Изменить</button>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">МОИ ДАННЫЕ</h2>
           <div id="profileDetails" class="info-rows"></div>
         </div>
 
         <div class="card">
-          <h2 class="card-title">План работы профбюро</h2>
+          <h2 class="card-title">ПЛАН РАБОТЫ ПРОФБЮРО</h2>
           <p class="hint-text">Актуальная Google Таблица с планом работы команды.</p>
           <button id="openWorkplanBtn" class="btn btn-secondary btn-block">Открыть Google Таблицу</button>
         </div>
 
         <div class="card admin-only hidden" id="adminTopicsCard">
-          <h2 class="card-title">Тема в группе (задачи «ВСЕ»)</h2>
-          <p class="hint-text" id="boundChatInfo">Привязанная группа: —</p>
+          <h2 class="card-title">ТЕМА В ГРУППЕ («ВСЕ»)</h2>
+          <p class="hint-text" id="boundChatInfo">Привязанная группа — нет</p>
           <div id="topicsList" class="stack-list"></div>
           <div class="divider"></div>
           <button id="addToGroupBtn" class="btn btn-secondary btn-block">+ Добавить бота в группу</button>
@@ -323,7 +363,7 @@
         </div>
 
         <div class="card">
-          <h2 class="card-title">Справка</h2>
+          <h2 class="card-title">СПРАВКА</h2>
           <ul class="help-list">
             <li>Все задачи, документы, собрания и график уборки доступны в мини-приложении.</li>
             <li>Бот автоматически присылает напоминания о дедлайнах за <b>5, 3 и 1 день</b>, а также при просрочке.</li>
@@ -333,7 +373,7 @@
       </section>
     </main>
 
-    <!-- Нижняя навигация (чистые SVG иконки без эмодзи) -->
+    <!-- Нижняя навигация со стеклянным размытием -->
     <nav class="bottom-nav">
       <button class="nav-item active" data-tab="tab-tasks">
         <svg class="nav-svg" viewBox="0 0 24 24">
@@ -382,7 +422,7 @@
     <div id="profileModal" class="modal-overlay">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title" id="profileModalTitle">Регистрация</h2>
+          <h2 class="modal-title" id="profileModalTitle">РЕГИСТРАЦИЯ</h2>
           <button class="modal-close hidden" id="closeProfileModalBtn">✕</button>
         </div>
         <p class="modal-subtitle" id="profileModalSub">Заполните данные для работы в ПРОФ.ИСПО:</p>
@@ -427,7 +467,7 @@
     <div id="createTaskModal" class="modal-overlay">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title">Новая задача</h2>
+          <h2 class="modal-title">НОВАЯ ЗАДАЧА</h2>
           <button class="modal-close" data-close-modal="createTaskModal">✕</button>
         </div>
         <form id="createTaskForm" class="form-stack">
@@ -455,7 +495,7 @@
     <div id="extendModal" class="modal-overlay">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title">Продлить дедлайн</h2>
+          <h2 class="modal-title">ПРОДЛИТЬ ДЕДЛАЙН</h2>
           <button class="modal-close" data-close-modal="extendModal">✕</button>
         </div>
         <p class="modal-subtitle" id="extendTaskTitle"></p>
@@ -473,7 +513,7 @@
     <div id="meetingModal" class="modal-overlay">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title">Назначить собрание</h2>
+          <h2 class="modal-title">НАЗНАЧИТЬ СОБРАНИЕ</h2>
           <button class="modal-close" data-close-modal="meetingModal">✕</button>
         </div>
         <form id="meetingForm" class="form-stack">
@@ -498,7 +538,7 @@
     <div id="cleaningModal" class="modal-overlay">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title">Новая дата уборки</h2>
+          <h2 class="modal-title">НОВАЯ ДАТА УБОРКИ</h2>
           <button class="modal-close" data-close-modal="cleaningModal">✕</button>
         </div>
         <form id="cleaningForm" class="form-stack">
@@ -519,7 +559,7 @@
     <div id="docPreviewModal" class="modal-overlay">
       <div class="modal-sheet modal-sheet-tall">
         <div class="modal-header">
-          <h2 class="modal-title" id="docPreviewTitle">Предпросмотр документа</h2>
+          <h2 class="modal-title" id="docPreviewTitle">ПРЕДПРОСМОТР ДОКУМЕНТА</h2>
           <button class="modal-close" data-close-modal="docPreviewModal">✕</button>
         </div>
         <div id="docPreviewPaper" class="doc-paper"></div>
@@ -531,6 +571,6 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script src="./app.js?v=10"></script>
+  <script src="./app.js?v=12"></script>
 </body>
 </html>

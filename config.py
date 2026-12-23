@@ -8,7 +8,7 @@ load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 
 # Версия фронтенда (сбрасывает кэш Telegram WebView при обновлениях)
-WEBAPP_VERSION = os.getenv("WEBAPP_VERSION", "11").strip()
+WEBAPP_VERSION = os.getenv("WEBAPP_VERSION", "12").strip()
 
 # URL веб-приложения (например, GitHub Pages: https://demorrtal.github.io/proftools/)
 WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip()

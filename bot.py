@@ -57,13 +57,19 @@ def configure_bot_miniapp_menu(webapp_url: str | None = None):
             scope=types.BotCommandScopeAllPrivateChats(),
         )
         if url.startswith("https://"):
-            bot.set_chat_menu_button(
-                menu_button=types.MenuButtonWebApp(
-                    text="Приложение",
-                    web_app=types.WebAppInfo(url=url),
-                )
+            menu_btn = types.MenuButtonWebApp(
+                text="Приложение",
+                web_app=types.WebAppInfo(url=url),
             )
-            logger.info(f"Кнопка MenuButtonWebApp настроена: {url}")
+            bot.set_chat_menu_button(menu_button=menu_btn)
+            # Обновляем персональную кнопку меню у всех зарегистрированных пользователей,
+            # чтобы Telegram сразу сбрасывал старый кэш без необходимости вводить /start
+            for u in db.get_all_users():
+                try:
+                    bot.set_chat_menu_button(chat_id=u["user_id"], menu_button=menu_btn)
+                except Exception:
+                    pass
+            logger.info(f"Кнопка MenuButtonWebApp настроена для всех пользователей: {url}")
         else:
             logger.warning(f"WEBAPP_URL не начинается с https:// ({url!r}) — MenuButtonWebApp не установлен.")
     except Exception as e:

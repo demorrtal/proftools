@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>ПРОФ.ИСПО — Мини-приложение</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./styles.css?v=3">
+  <link rel="stylesheet" href="./styles.css?v=4">
 </head>
 <body>
   <div id="app">
@@ -168,12 +168,13 @@
 
             <div class="divider"></div>
 
-            <!-- Выбор способа заполнения: Вручную или ИИ по расшифровке -->
+            <!-- Выбор способа заполнения: Вручную, ИИ по повестке или ИИ по расшифровке -->
             <div class="form-group">
               <label class="form-label">Способ заполнения протокола</label>
-              <div class="sub-tabs" id="protoModeSwitch">
-                <button type="button" class="sub-tab active" data-proto-mode="manual">✏️ Заполнить вручную</button>
-                <button type="button" class="sub-tab" data-proto-mode="transcript">🤖 ИИ по расшифровке</button>
+              <div class="sub-tabs sub-tabs-3" id="protoModeSwitch">
+                <button type="button" class="sub-tab active" data-proto-mode="manual">✏️ Вручную</button>
+                <button type="button" class="sub-tab" data-proto-mode="agenda_ai">🤖 ИИ по повестке</button>
+                <button type="button" class="sub-tab" data-proto-mode="transcript">🎙️ По расшифровке</button>
               </div>
             </div>
 
@@ -209,7 +210,21 @@
               <button type="submit" id="submitProtoManualBtn" class="btn btn-primary btn-block">📑 Сформировать протокол (.docx)</button>
             </form>
 
-            <!-- ВАРИАНТ 2: ЧЕРЕЗ ИИ ПО РАСШИФРОВКЕ -->
+            <!-- ВАРИАНТ 2: ГЕНЕРАЦИЯ ИИ ПО ПОВЕСТКЕ -->
+            <form id="protoAgendaAiForm" class="form-stack hidden">
+              <div class="form-group">
+                <div class="label-row">
+                  <label class="form-label">Повестка собрания (каждый пункт с новой строки)</label>
+                  <button type="button" id="pullLatestAgendaOnlyBtn" class="btn-link">📋 Из последнего собрания</button>
+                </div>
+                <textarea id="protoAgendaOnlyInput" class="form-input" rows="5" placeholder="1. Отчет о работе media-отдела&#10;2. Подготовка к мероприятию&#10;3. Разное" required></textarea>
+              </div>
+
+              <button type="submit" id="submitProtoAgendaAiBtn" class="btn btn-primary btn-block">🤖 Сгенерировать протокол по повестке</button>
+              <button type="button" id="parseProtoAgendaToFormBtn" class="btn btn-secondary btn-block">✏️ Заполнить форму через ИИ (чтобы проверить)</button>
+            </form>
+
+            <!-- ВАРИАНТ 3: ЧЕРЕЗ ИИ ПО РАСШИФРОВКЕ -->
             <form id="protoAiForm" class="form-stack hidden">
               <div class="form-group">
                 <label class="form-label">Аудиозапись (.mp3, .m4a, .ogg, .wav) или файл расшифровки (.txt, .docx)</label>
@@ -473,6 +488,6 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script src="./app.js?v=3"></script>
+  <script src="./app.js?v=4"></script>
 </body>
 </html>

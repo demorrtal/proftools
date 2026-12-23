@@ -278,6 +278,101 @@ def parse_transcript_to_protocol_items(
     raise RuntimeError("Не удалось разобрать структурированный ответ от ИИ")
 
 
+def generate_protocol_items_from_agenda(
+    agenda: str,
+    team_members: list[dict],
+    attendees_count: int,
+) -> dict:
+    """
+    Генерирует структурированные пункты протокола строго по повестке собрания
+    в официальном стиле ПРОФ.ИСПО с использованием НОВОГО состава профбюро из БД.
+    """
+    sorted_team = sort_team_by_roles(team_members)
+    team_lines = []
+    for u in sorted_team:
+        role = u.get("role", "")
+        official_role = ROLE_TITLES.get(role, role)
+        lf = format_last_first(u)
+        patr = f" {_cap_word(u['patronymic'])}" if u.get("patronymic") else ""
+        team_lines.append(f"- {lf}{patr} — {role} ({official_role})")
+    team_str = "\n".join(team_lines) if team_lines else "Состав профбюро ПРОФ.ИСПО"
+
+    prompt = (
+        "Ты — секретарь студенческого профбюро ПРОФ.ИСПО (СПбПУ Петра Великого). "
+        "На основе повестки дня и актуального состава профбюро кратко и официально оформи ход собрания "
+        "в стиле реальных протоколов ПРОФ.ИСПО.\n\n"
+        "АКТУАЛЬНЫЙ СОСТАВ ПРОФБЮРО (распределяй доклады строго по профилю должностей):\n"
+        f"{team_str}\n\n"
+        f"Количество присутствующих участников с правом голоса: {attendees_count}\n\n"
+        f"ПОВЕСТКА СОБРАНИЯ:\n{agenda.strip()}\n\n"
+        "ТРЕБОВАНИЯ К СТИЛЮ:\n"
+        "1. Сохрани все пункты повестки по порядку.\n"
+        "2. В каждом блоке «Слушали:» начинай с «Фамилия Имя» соответствующего ответственного из списка выше "
+        "и официального глагола («проинформировал(а) о…», «доложил(а) информацию о…», «отчитался(ась) о…», «сообщил(а)…»).\n"
+        "3. Пиши максимально лаконично и по делу — без лишней воды (1–3 чётких официальных предложения на пункт: "
+        "что доложено и какое решение принято).\n"
+        "4. Если пункт явно подразумевает утверждение/голосование (например, назначение, закупка, утверждение положения/даты) — "
+        f"добавь `vote` с `votes_for: {attendees_count}, votes_against: 0, votes_abstained: 0`, иначе `vote: null`.\n"
+        "5. НЕ добавляй пункт о закрытии собрания — он формируется отдельно.\n\n"
+        "Верни ответ СТРОГО в формате JSON:\n"
+        "{\n"
+        '  "items": [\n'
+        "    {\n"
+        '      "agenda_title": "Формулировка вопроса повестки",\n'
+        '      "speaker": "Фамилия Имя выступающего из списка выше",\n'
+        '      "body": "Краткий официальный текст блока Слушали (Фамилия Имя доложил(а)...)",\n'
+        '      "vote": null\n'
+        "    }\n"
+        "  ],\n"
+        '  "closing_vote": {\n'
+        f'    "votes_for": {attendees_count},\n'
+        '    "votes_against": 0,\n'
+        '    "votes_abstained": 0\n'
+        "  }\n"
+        "}\n"
+    )
+
+    raw_json = _gemini_request([{"text": prompt}], response_mime_type="application/json", timeout=120)
+    try:
+        parsed = json.loads(raw_json)
+        if isinstance(parsed, dict) and isinstance(parsed.get("items"), list) and parsed["items"]:
+            cleaned_items = []
+            for it in parsed["items"]:
+                if not isinstance(it, dict):
+                    continue
+                agenda_title = str(it.get("agenda_title") or "").strip()
+                body = str(it.get("body") or "").strip()
+                speaker = str(it.get("speaker") or "").strip()
+                vote_raw = it.get("vote")
+                vote_obj = None
+                if isinstance(vote_raw, dict) and (vote_raw.get("question") or vote_raw.get("votes_for") is not None):
+                    vote_obj = {
+                        "question": str(vote_raw.get("question") or "").strip(),
+                        "votes_for": int(vote_raw.get("votes_for") if vote_raw.get("votes_for") is not None else attendees_count),
+                        "votes_against": int(vote_raw.get("votes_against") or 0),
+                        "votes_abstained": int(vote_raw.get("votes_abstained") or 0),
+                    }
+                if agenda_title or body:
+                    cleaned_items.append({
+                        "agenda_title": agenda_title or "Обсуждение вопроса.",
+                        "speaker": speaker,
+                        "body": body,
+                        "vote": vote_obj,
+                    })
+            closing = parsed.get("closing_vote") if isinstance(parsed.get("closing_vote"), dict) else {}
+            return {
+                "items": cleaned_items,
+                "closing_vote": {
+                    "votes_for": int(closing.get("votes_for") if closing.get("votes_for") is not None else attendees_count),
+                    "votes_against": int(closing.get("votes_against") or 0),
+                    "votes_abstained": int(closing.get("votes_abstained") or 0),
+                },
+            }
+    except Exception as e:
+        logger.warning(f"Не удалось распарсить JSON от Gemini (по повестке): {e}. Сырой ответ: {raw_json[:300]}")
+    raise RuntimeError("Не удалось разобрать структурированный ответ от ИИ")
+
+
 # ==========================================
 # ФОРМИРОВАНИЕ DOCX ПО ОФИЦИАЛЬНОМУ БЛАНКУ
 # ==========================================

@@ -237,6 +237,11 @@ html, body {
   gap: 6px;
 }
 
+.sub-tabs-3 .sub-tab {
+  padding: 8px 6px;
+  font-size: 12px;
+}
+
 .sub-tab {
   flex: 1;
   padding: 8px 10px;

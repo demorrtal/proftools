@@ -590,7 +590,40 @@
       b.classList.toggle("active", b.dataset.protoMode === mode)
     );
     $("protoManualForm").classList.toggle("hidden", mode !== "manual");
+    $("protoAgendaAiForm").classList.toggle("hidden", mode !== "agenda_ai");
     $("protoAiForm").classList.toggle("hidden", mode !== "transcript");
+  }
+
+  function applyParsedItemsToManualForm(res) {
+    const defFor = Math.max(1, state.protoPresentIds.length);
+    state.protoItems = res.items.map((it) => ({
+      agenda_title: it.agenda_title || "",
+      speaker: it.speaker || "",
+      body: it.body || "",
+      vote: it.vote
+        ? {
+            enabled: true,
+            question: it.vote.question || "",
+            votes_for: it.vote.votes_for ?? defFor,
+            votes_against: it.vote.votes_against ?? 0,
+            votes_abstained: it.vote.votes_abstained ?? 0,
+          }
+        : {
+            enabled: false,
+            question: "",
+            votes_for: defFor,
+            votes_against: 0,
+            votes_abstained: 0,
+          },
+    }));
+    if (res.closing_vote) {
+      $("protoCloseFor").value = res.closing_vote.votes_for ?? defFor;
+      $("protoCloseAgainst").value = res.closing_vote.votes_against ?? 0;
+      $("protoCloseAbstained").value = res.closing_vote.votes_abstained ?? 0;
+    }
+    renderProtoItems();
+    switchProtoMode("manual");
+    showToast(`ИИ заполнил пунктов: ${state.protoItems.length}. Проверьте и сохраните!`, "success");
   }
 
   function getProtoExtraAttendeesList() {
@@ -982,6 +1015,74 @@
       showToast(`Подтянуто пунктов: ${lines.length}`, "success");
     });
 
+    // Pull latest agenda into Agenda-AI form
+    $("pullLatestAgendaOnlyBtn").addEventListener("click", () => {
+      haptic("light");
+      if (!state.latestMeeting || !state.latestMeeting.agenda) {
+        showToast("В базе пока нет сохранённых собраний", "error");
+        return;
+      }
+      $("protoAgendaOnlyInput").value = state.latestMeeting.agenda;
+      showToast("Повестка подтянута!", "success");
+    });
+
+    async function runAgendaAi(action) {
+      const agendaVal = $("protoAgendaOnlyInput").value.trim();
+      if (agendaVal.length < 3) {
+        showToast("Введите пункты повестки собрания", "error");
+        return;
+      }
+      const btnGen = $("submitProtoAgendaAiBtn");
+      const btnParse = $("parseProtoAgendaToFormBtn");
+      btnGen.disabled = true;
+      btnParse.disabled = true;
+      const origGen = btnGen.textContent;
+      const origParse = btnParse.textContent;
+      if (action === "generate") {
+        btnGen.textContent = "⏳ ИИ генерирует протокол…";
+      } else {
+        btnParse.textContent = "⏳ ИИ заполняет форму…";
+      }
+
+      try {
+        const res = await apiRequest("/api/protocols/from-agenda", {
+          method: "POST",
+          body: JSON.stringify({
+            action,
+            protocol_number: $("protoNumber").value.trim(),
+            meeting_date: $("protoDate").value || "",
+            present_user_ids: state.protoPresentIds,
+            extra_attendees: getProtoExtraAttendeesList(),
+            agenda: agendaVal,
+          }),
+        });
+        haptic("success");
+        if (action === "parse" && res.items) {
+          applyParsedItemsToManualForm(res);
+        } else {
+          showDocResult($("protoResultBox"), res, "Протокол по повестке готов и отправлен в чат!");
+          showToast("Протокол сформирован!", "success");
+        }
+      } catch (err) {
+        haptic("error");
+        showToast(err.message, "error");
+      } finally {
+        btnGen.disabled = false;
+        btnParse.disabled = false;
+        btnGen.textContent = origGen;
+        btnParse.textContent = origParse;
+      }
+    }
+
+    $("protoAgendaAiForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      runAgendaAi("generate");
+    });
+
+    $("parseProtoAgendaToFormBtn").addEventListener("click", () => {
+      runAgendaAi("parse");
+    });
+
     // Pull latest agenda into AI hint
     $("pullLatestAgendaAiBtn").addEventListener("click", () => {
       haptic("light");
@@ -1072,35 +1173,7 @@
 
         haptic("success");
         if (action === "parse" && res.items) {
-          const defFor = Math.max(1, state.protoPresentIds.length);
-          state.protoItems = res.items.map((it) => ({
-            agenda_title: it.agenda_title || "",
-            speaker: it.speaker || "",
-            body: it.body || "",
-            vote: it.vote
-              ? {
-                  enabled: true,
-                  question: it.vote.question || "",
-                  votes_for: it.vote.votes_for ?? defFor,
-                  votes_against: it.vote.votes_against ?? 0,
-                  votes_abstained: it.vote.votes_abstained ?? 0,
-                }
-              : {
-                  enabled: false,
-                  question: "",
-                  votes_for: defFor,
-                  votes_against: 0,
-                  votes_abstained: 0,
-                },
-          }));
-          if (res.closing_vote) {
-            $("protoCloseFor").value = res.closing_vote.votes_for ?? defFor;
-            $("protoCloseAgainst").value = res.closing_vote.votes_against ?? 0;
-            $("protoCloseAbstained").value = res.closing_vote.votes_abstained ?? 0;
-          }
-          renderProtoItems();
-          switchProtoMode("manual");
-          showToast(`ИИ заполнил пунктов: ${state.protoItems.length}. Проверьте и сохраните!`, "success");
+          applyParsedItemsToManualForm(res);
         } else {
           showDocResult($("protoResultBox"), res, "Протокол по расшифровке готов и отправлен в чат!");
           showToast("Протокол сформирован!", "success");

@@ -263,6 +263,15 @@ class ProtocolManualRequest(BaseModel):
     closing_votes: ProtocolVoteModel | None = None
 
 
+class ProtocolAgendaAiRequest(BaseModel):
+    action: str = "generate"
+    protocol_number: str = ""
+    meeting_date: str = ""
+    present_user_ids: list[int] | None = None
+    extra_attendees: list[str] = []
+    agenda: str
+
+
 # ==========================================
 # HEALTH & ПРОФИЛЬ
 # ==========================================
@@ -929,6 +938,60 @@ def create_protocol_manual(data: ProtocolManualRequest, tg_user: dict = Depends(
         raise HTTPException(status_code=500, detail=f"Не удалось сформировать протокол: {e}")
 
     return _deliver_protocol_result(uid, result, "Заполнен вручную")
+
+
+@app.post("/api/protocols/from-agenda")
+def create_protocol_from_agenda(data: ProtocolAgendaAiRequest, tg_user: dict = Depends(get_tg_user)):
+    _require_roles(
+        tg_user,
+        PROTOCOL_ROLES,
+        "Создавать протоколы собраний могут только Председатель и Секретарь.",
+    )
+    uid = int(tg_user["id"])
+
+    agenda_clean = format_agenda_list(data.agenda.strip())
+    if len(agenda_clean) < 3:
+        raise HTTPException(status_code=400, detail="Введите пункты повестки собрания.")
+
+    team_members = db.get_all_users()
+    attendees_count = len(data.present_user_ids) if data.present_user_ids is not None else len(team_members)
+    attendees_count = max(1, attendees_count)
+
+    try:
+        parsed_data = protocols.generate_protocol_items_from_agenda(
+            agenda=agenda_clean,
+            team_members=team_members,
+            attendees_count=attendees_count,
+        )
+    except Exception as e:
+        logger.error(f"Ошибка генерации протокола по повестке через Gemini: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Ошибка ИИ при генерации по повестке: {e}")
+
+    if data.action == "parse":
+        return {
+            "ok": True,
+            "mode": "parsed",
+            "items": parsed_data["items"],
+            "closing_vote": parsed_data["closing_vote"],
+        }
+
+    try:
+        result = protocols.create_and_sync_protocol_manual(
+            items=parsed_data["items"],
+            team_members=team_members,
+            present_user_ids=data.present_user_ids,
+            extra_attendees=data.extra_attendees,
+            protocol_number=data.protocol_number,
+            meeting_date=data.meeting_date,
+            closing_votes=parsed_data["closing_vote"],
+        )
+    except Exception as e:
+        logger.error(f"Ошибка формирования DOCX протокола по повестке: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Не удалось сформировать документ: {e}")
+
+    resp_data = _deliver_protocol_result(uid, result, "ИИ по повестке собрания")
+    resp_data["items_count"] = len(parsed_data["items"])
+    return resp_data
 
 
 @app.post("/api/protocols/from-transcript")

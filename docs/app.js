@@ -1674,8 +1674,20 @@
     const scheme = tg?.colorScheme || (window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light");
     document.documentElement.dataset.theme = scheme === "dark" ? "dark" : "light";
     try {
-      tg?.setHeaderColor?.("#116062");
-      tg?.setBackgroundColor?.(scheme === "dark" ? "#1E1A1C" : "#F2FAF6");
+      tg?.setHeaderColor?.("#1A1719");
+      tg?.setBackgroundColor?.(scheme === "dark" ? "#141213" : "#F3F4F3");
+      tg?.setBottomBarColor?.(scheme === "dark" ? "#242022" : "#FFFFFF");
+    } catch (_) {}
+  }
+
+  function applySafeAreas() {
+    try {
+      const sa = tg?.safeAreaInset || {};
+      const csa = tg?.contentSafeAreaInset || {};
+      if (sa.top != null) document.documentElement.style.setProperty("--tg-safe-area-inset-top", `${sa.top}px`);
+      if (sa.bottom != null) document.documentElement.style.setProperty("--tg-safe-area-inset-bottom", `${sa.bottom}px`);
+      if (csa.top != null) document.documentElement.style.setProperty("--tg-content-safe-area-inset-top", `${csa.top}px`);
+      if (csa.bottom != null) document.documentElement.style.setProperty("--tg-content-safe-area-inset-bottom", `${csa.bottom}px`);
     } catch (_) {}
   }
 
@@ -1684,10 +1696,20 @@
     if (tg) {
       tg.ready();
       tg.expand();
+      try {
+        tg.requestFullscreen?.();
+      } catch (_) {}
+      try {
+        tg.disableVerticalSwipes?.();
+      } catch (_) {}
       state.initData = tg.initData || "";
       tg.onEvent?.("themeChanged", applyBrandTheme);
+      tg.onEvent?.("safeAreaChanged", applySafeAreas);
+      tg.onEvent?.("contentSafeAreaChanged", applySafeAreas);
+      tg.onEvent?.("fullscreenChanged", applySafeAreas);
     }
     applyBrandTheme();
+    applySafeAreas();
 
     state.apiBase = await resolveApiBase();
     if (!state.apiBase) {

@@ -18,7 +18,10 @@
     taskFilter: "my",
     selectedTaskRoles: [],
     extendTaskId: null,
-    protoMode: "ai",
+    protoMode: "manual",
+    protoMembers: [],
+    protoPresentIds: [],
+    protoItems: [],
     latestMeeting: null,
   };
 
@@ -437,10 +440,170 @@
     }
   }
 
+  // --- Protocol Builder (Manual & AI Transcript) ---
+  function createEmptyProtoItem(agendaTitle = "") {
+    const defFor = Math.max(1, state.protoPresentIds.length || state.protoMembers.length || 1);
+    return {
+      agenda_title: agendaTitle,
+      speaker: "",
+      body: "",
+      vote: {
+        enabled: false,
+        question: "",
+        votes_for: defFor,
+        votes_against: 0,
+        votes_abstained: 0,
+      },
+    };
+  }
+
+  async function loadProtocolContext() {
+    if (!state.permissions.can_protocol) return;
+    try {
+      const data = await apiRequest("/api/protocols/context");
+      state.protoMembers = data.members || [];
+      if (data.latest_meeting) {
+        state.latestMeeting = data.latest_meeting;
+      }
+      if (!$("protoDate").value && data.today) {
+        $("protoDate").value = data.today;
+      }
+      if (!state.protoPresentIds.length && state.protoMembers.length) {
+        state.protoPresentIds = state.protoMembers.map((m) => m.user_id);
+      }
+      if (!state.protoItems.length) {
+        state.protoItems = [createEmptyProtoItem("")];
+      }
+      renderProtoAttendees();
+      syncClosingVoteCount();
+      renderProtoItems();
+    } catch (err) {
+      console.warn("Protocol context error:", err);
+    }
+  }
+
+  function syncClosingVoteCount() {
+    const count = state.protoPresentIds.length;
+    $("protoPresentCount").textContent = `${count} чел.`;
+    $("protoCloseFor").value = count;
+    $("protoCloseAgainst").value = 0;
+    $("protoCloseAbstained").value = 0;
+  }
+
+  function renderProtoAttendees() {
+    const grid = $("protoAttendeesGrid");
+    if (!grid) return;
+    const allSelected = state.protoMembers.length > 0 && state.protoPresentIds.length === state.protoMembers.length;
+    $("protoToggleAllPresentBtn").textContent = allSelected ? "Снять всех" : "Отметить всех";
+
+    grid.innerHTML = state.protoMembers
+      .map((m) => {
+        const selected = state.protoPresentIds.includes(m.user_id);
+        return `
+          <button type="button" class="attendee-chip ${selected ? "selected" : ""}" data-att-uid="${m.user_id}">
+            <span>${esc(m.initials_surname)}</span>
+            <span class="att-role">${esc(m.role)}</span>
+          </button>
+        `;
+      })
+      .join("");
+  }
+
+  function renderProtoItems() {
+    const container = $("protoItemsContainer");
+    if (!container) return;
+    const speakerOptions = state.protoMembers
+      .map((m) => `<option value="${esc(m.last_first)}">${esc(m.last_first)} (${esc(m.role)})</option>`)
+      .join("");
+
+    container.innerHTML = state.protoItems
+      .map((item, idx) => {
+        const v = item.vote || { enabled: false, question: "", votes_for: state.protoPresentIds.length, votes_against: 0, votes_abstained: 0 };
+        const canRemove = state.protoItems.length > 1;
+        return `
+          <div class="proto-item-card" data-proto-idx="${idx}">
+            <div class="proto-item-head">
+              <span class="proto-item-num">Пункт ${idx + 1}</span>
+              ${canRemove ? `<button type="button" class="btn btn-sm btn-danger" data-del-proto-item="${idx}">✕</button>` : ""}
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Вопрос повестки</label>
+              <input type="text" class="form-input" data-pf="agenda_title" value="${esc(item.agenda_title)}" placeholder="Например: Отчет о работе event-отдела." required>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Выступающий (из состава профбюро)</label>
+              <select class="form-input" data-pf="speaker">
+                <option value="">— Выберите выступающего (необязательно) —</option>
+                ${speakerOptions}
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Слушали (текст выступления и решения)</label>
+              <textarea class="form-input" rows="3" data-pf="body" placeholder="Например: Шакирова Дана доложила информацию о…" required>${esc(item.body)}</textarea>
+            </div>
+
+            <label class="proto-vote-toggle">
+              <input type="checkbox" data-pf="vote_enabled" ${v.enabled ? "checked" : ""}>
+              <span>🗳️ По этому пункту было голосование</span>
+            </label>
+
+            <div class="proto-vote-fields ${v.enabled ? "" : "hidden"}">
+              <div class="form-group">
+                <label class="form-label">Формулировка вопроса на голосование</label>
+                <input type="text" class="form-input" data-pf="vote_question" value="${esc(v.question || "")}" placeholder="Например: Соколенко Олег поставил вопрос на голосование о…:">
+              </div>
+              <div class="vote-row-3">
+                <div class="form-group">
+                  <label class="form-label">За</label>
+                  <input type="number" min="0" class="form-input" data-pf="votes_for" value="${v.votes_for ?? state.protoPresentIds.length}">
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Против</label>
+                  <input type="number" min="0" class="form-input" data-pf="votes_against" value="${v.votes_against ?? 0}">
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Воздерж.</label>
+                  <input type="number" min="0" class="form-input" data-pf="votes_abstained" value="${v.votes_abstained ?? 0}">
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    // Восстанавливаем выбранные значения select для выступающих
+    state.protoItems.forEach((item, idx) => {
+      const sel = container.querySelector(`[data-proto-idx="${idx}"] select[data-pf="speaker"]`);
+      if (sel && item.speaker) {
+        sel.value = item.speaker;
+      }
+    });
+  }
+
+  function switchProtoMode(mode) {
+    state.protoMode = mode;
+    document.querySelectorAll("#protoModeSwitch .sub-tab").forEach((b) =>
+      b.classList.toggle("active", b.dataset.protoMode === mode)
+    );
+    $("protoManualForm").classList.toggle("hidden", mode !== "manual");
+    $("protoAiForm").classList.toggle("hidden", mode !== "transcript");
+  }
+
+  function getProtoExtraAttendeesList() {
+    return ($("protoExtraAttendees").value || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
   async function refreshAllData() {
     const ok = await loadMe();
     if (!ok) return;
-    await Promise.all([loadTasks(), loadMeetings(), loadCleaning(), loadTeam(), loadTopics()]);
+    await Promise.all([loadTasks(), loadMeetings(), loadCleaning(), loadTeam(), loadTopics(), loadProtocolContext()]);
   }
 
   // --- Event Listeners ---
@@ -708,59 +871,258 @@
       }
     });
 
-    // Protocol mode switch & Pull latest agenda
+    // Protocol mode switch (Manual vs AI Transcript)
     $("protoModeSwitch").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-proto-mode]");
       if (!btn) return;
       haptic("light");
-      state.protoMode = btn.dataset.protoMode;
-      document.querySelectorAll("#protoModeSwitch .sub-tab").forEach((b) => b.classList.toggle("active", b === btn));
-      $("protoTranscriptBlock").classList.toggle("hidden", state.protoMode !== "transcript");
+      switchProtoMode(btn.dataset.protoMode);
     });
 
-    $("pullLatestAgendaBtn").addEventListener("click", () => {
+    // Attendees selection chips
+    $("protoAttendeesGrid").addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-att-uid]");
+      if (!chip) return;
       haptic("light");
-      if (!state.latestMeeting) {
+      const uid = Number(chip.dataset.attUid);
+      if (state.protoPresentIds.includes(uid)) {
+        state.protoPresentIds = state.protoPresentIds.filter((x) => x !== uid);
+      } else {
+        state.protoPresentIds.push(uid);
+      }
+      renderProtoAttendees();
+      syncClosingVoteCount();
+    });
+
+    $("protoToggleAllPresentBtn").addEventListener("click", () => {
+      haptic("light");
+      if (state.protoPresentIds.length === state.protoMembers.length) {
+        state.protoPresentIds = [];
+      } else {
+        state.protoPresentIds = state.protoMembers.map((m) => m.user_id);
+      }
+      renderProtoAttendees();
+      syncClosingVoteCount();
+    });
+
+    // Dynamic manual protocol items
+    $("addProtoItemBtn").addEventListener("click", () => {
+      haptic("light");
+      state.protoItems.push(createEmptyProtoItem(""));
+      renderProtoItems();
+    });
+
+    $("protoItemsContainer").addEventListener("click", (e) => {
+      const delBtn = e.target.closest("[data-del-proto-item]");
+      if (!delBtn) return;
+      const idx = Number(delBtn.dataset.delProtoItem);
+      state.protoItems.splice(idx, 1);
+      if (!state.protoItems.length) state.protoItems.push(createEmptyProtoItem(""));
+      renderProtoItems();
+    });
+
+    $("protoItemsContainer").addEventListener("input", (e) => {
+      const card = e.target.closest("[data-proto-idx]");
+      if (!card) return;
+      const idx = Number(card.dataset.protoIdx);
+      const field = e.target.dataset.pf;
+      const item = state.protoItems[idx];
+      if (!item || !field) return;
+
+      if (field === "agenda_title") item.agenda_title = e.target.value;
+      else if (field === "body") item.body = e.target.value;
+      else if (field === "vote_question") item.vote.question = e.target.value;
+      else if (field === "votes_for") item.vote.votes_for = Number(e.target.value || 0);
+      else if (field === "votes_against") item.vote.votes_against = Number(e.target.value || 0);
+      else if (field === "votes_abstained") item.vote.votes_abstained = Number(e.target.value || 0);
+    });
+
+    $("protoItemsContainer").addEventListener("change", (e) => {
+      const card = e.target.closest("[data-proto-idx]");
+      if (!card) return;
+      const idx = Number(card.dataset.protoIdx);
+      const field = e.target.dataset.pf;
+      const item = state.protoItems[idx];
+      if (!item || !field) return;
+
+      if (field === "speaker") {
+        item.speaker = e.target.value;
+        const bodyEl = card.querySelector('textarea[data-pf="body"]');
+        if (item.speaker && bodyEl && !bodyEl.value.trim()) {
+          const prefix = `${item.speaker} `;
+          bodyEl.value = prefix;
+          item.body = prefix;
+        }
+      } else if (field === "vote_enabled") {
+        item.vote.enabled = e.target.checked;
+        if (item.vote.enabled && !item.vote.votes_for) {
+          item.vote.votes_for = Math.max(1, state.protoPresentIds.length);
+        }
+        renderProtoItems();
+      }
+    });
+
+    // Pull latest agenda into manual items
+    $("pullLatestAgendaManualBtn").addEventListener("click", () => {
+      haptic("light");
+      if (!state.latestMeeting || !state.latestMeeting.agenda) {
         showToast("В базе пока нет сохранённых собраний", "error");
         return;
       }
-      $("protoAgenda").value = state.latestMeeting.agenda || "";
-      $("protoTime").value = state.latestMeeting.meeting_time || "";
-      $("protoPlace").value = state.latestMeeting.meeting_place || "";
+      const lines = state.latestMeeting.agenda
+        .split("\n")
+        .map((l) => l.replace(/^\d+[\.\)]\s*/, "").trim())
+        .filter(Boolean);
+      if (!lines.length) {
+        showToast("Повестка пуста", "error");
+        return;
+      }
+      state.protoItems = lines.map((line) => createEmptyProtoItem(line));
+      renderProtoItems();
+      showToast(`Подтянуто пунктов: ${lines.length}`, "success");
+    });
+
+    // Pull latest agenda into AI hint
+    $("pullLatestAgendaAiBtn").addEventListener("click", () => {
+      haptic("light");
+      if (!state.latestMeeting || !state.latestMeeting.agenda) {
+        showToast("В базе пока нет сохранённых собраний", "error");
+        return;
+      }
+      $("protoAiAgendaHint").value = state.latestMeeting.agenda;
       showToast("Повестка подтянута!", "success");
     });
 
-    $("protocolForm").addEventListener("submit", async (e) => {
+    // Submit Manual Protocol
+    $("protoManualForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const btn = $("submitProtoBtn");
+      if (!state.protoItems.length) {
+        showToast("Добавьте хотя бы один пункт повестки", "error");
+        return;
+      }
+      const btn = $("submitProtoManualBtn");
       btn.disabled = true;
-      btn.textContent = "⏳ Генерирую протокол… (до 1–2 мин)";
+      btn.textContent = "⏳ Формирую протокол…";
       try {
-        const fd = new FormData();
-        fd.append("agenda", $("protoAgenda").value.trim());
-        fd.append("mode", state.protoMode);
-        fd.append("meeting_time", $("protoTime").value.trim());
-        fd.append("meeting_place", $("protoPlace").value.trim());
-        fd.append("protocol_number", $("protoNumber").value.trim() || "___");
-        fd.append("transcript_text", $("protoTranscriptText").value.trim());
-        const fileInput = $("protoFile");
-        if (fileInput.files && fileInput.files[0]) {
-          fd.append("file", fileInput.files[0]);
-        }
-        const res = await apiRequest("/api/protocols/generate", {
+        const res = await apiRequest("/api/protocols/manual", {
           method: "POST",
-          body: fd,
+          body: JSON.stringify({
+            protocol_number: $("protoNumber").value.trim(),
+            meeting_date: $("protoDate").value,
+            present_user_ids: state.protoPresentIds,
+            extra_attendees: getProtoExtraAttendeesList(),
+            items: state.protoItems,
+            closing_votes: {
+              enabled: true,
+              votes_for: Number($("protoCloseFor").value || 0),
+              votes_against: Number($("protoCloseAgainst").value || 0),
+              votes_abstained: Number($("protoCloseAbstained").value || 0),
+            },
+          }),
         });
         haptic("success");
-        showDocResult($("protoResultBox"), res, "Протокол готов и отправлен в чат!");
-        showToast("Протокол сформирован!", "success");
+        showDocResult($("protoResultBox"), res, "Протокол сформирован и отправлен в чат!");
+        showToast("Протокол готов!", "success");
       } catch (err) {
         haptic("error");
         showToast(err.message, "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "📑 Сформировать протокол";
+        btn.textContent = "📑 Сформировать протокол (.docx)";
       }
+    });
+
+    async function runTranscriptAi(action) {
+      const fileInput = $("protoAiFile");
+      const textVal = $("protoAiTranscript").value.trim();
+      if ((!fileInput.files || !fileInput.files[0]) && !textVal) {
+        showToast("Загрузите аудио/файл или вставьте текст расшифровки", "error");
+        return;
+      }
+
+      const btnGen = $("submitProtoAiBtn");
+      const btnParse = $("parseProtoAiToFormBtn");
+      btnGen.disabled = true;
+      btnParse.disabled = true;
+      const origGen = btnGen.textContent;
+      const origParse = btnParse.textContent;
+      if (action === "generate") {
+        btnGen.textContent = "⏳ ИИ разбирает расшифровку… (до 1–2 мин)";
+      } else {
+        btnParse.textContent = "⏳ ИИ заполняет форму… (до 1–2 мин)";
+      }
+
+      try {
+        const fd = new FormData();
+        fd.append("action", action);
+        fd.append("protocol_number", $("protoNumber").value.trim());
+        fd.append("meeting_date", $("protoDate").value || "");
+        fd.append("present_user_ids", JSON.stringify(state.protoPresentIds));
+        fd.append("extra_attendees", JSON.stringify(getProtoExtraAttendeesList()));
+        fd.append("agenda_hint", $("protoAiAgendaHint").value.trim());
+        fd.append("transcript_text", textVal);
+        if (fileInput.files && fileInput.files[0]) {
+          fd.append("file", fileInput.files[0]);
+        }
+
+        const res = await apiRequest("/api/protocols/from-transcript", {
+          method: "POST",
+          body: fd,
+        });
+
+        haptic("success");
+        if (action === "parse" && res.items) {
+          const defFor = Math.max(1, state.protoPresentIds.length);
+          state.protoItems = res.items.map((it) => ({
+            agenda_title: it.agenda_title || "",
+            speaker: it.speaker || "",
+            body: it.body || "",
+            vote: it.vote
+              ? {
+                  enabled: true,
+                  question: it.vote.question || "",
+                  votes_for: it.vote.votes_for ?? defFor,
+                  votes_against: it.vote.votes_against ?? 0,
+                  votes_abstained: it.vote.votes_abstained ?? 0,
+                }
+              : {
+                  enabled: false,
+                  question: "",
+                  votes_for: defFor,
+                  votes_against: 0,
+                  votes_abstained: 0,
+                },
+          }));
+          if (res.closing_vote) {
+            $("protoCloseFor").value = res.closing_vote.votes_for ?? defFor;
+            $("protoCloseAgainst").value = res.closing_vote.votes_against ?? 0;
+            $("protoCloseAbstained").value = res.closing_vote.votes_abstained ?? 0;
+          }
+          renderProtoItems();
+          switchProtoMode("manual");
+          showToast(`ИИ заполнил пунктов: ${state.protoItems.length}. Проверьте и сохраните!`, "success");
+        } else {
+          showDocResult($("protoResultBox"), res, "Протокол по расшифровке готов и отправлен в чат!");
+          showToast("Протокол сформирован!", "success");
+        }
+      } catch (err) {
+        haptic("error");
+        showToast(err.message, "error");
+      } finally {
+        btnGen.disabled = false;
+        btnParse.disabled = false;
+        btnGen.textContent = origGen;
+        btnParse.textContent = origParse;
+      }
+    }
+
+    $("protoAiForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      runTranscriptAi("generate");
+    });
+
+    $("parseProtoAiToFormBtn").addEventListener("click", () => {
+      runTranscriptAi("parse");
     });
 
     // Meetings modal

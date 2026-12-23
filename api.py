@@ -239,6 +239,30 @@ class RoomMemoRequest(BaseModel):
     purpose: str
 
 
+class ProtocolVoteModel(BaseModel):
+    enabled: bool = True
+    question: str = ""
+    votes_for: int = 0
+    votes_against: int = 0
+    votes_abstained: int = 0
+
+
+class ProtocolItemModel(BaseModel):
+    agenda_title: str
+    speaker: str = ""
+    body: str = ""
+    vote: ProtocolVoteModel | None = None
+
+
+class ProtocolManualRequest(BaseModel):
+    protocol_number: str = ""
+    meeting_date: str = ""
+    present_user_ids: list[int] | None = None
+    extra_attendees: list[str] = []
+    items: list[ProtocolItemModel]
+    closing_votes: ProtocolVoteModel | None = None
+
+
 # ==========================================
 # HEALTH & ПРОФИЛЬ
 # ==========================================
@@ -751,124 +775,68 @@ def create_room_memo(data: RoomMemoRequest, tg_user: dict = Depends(get_tg_user)
 
 
 # ==========================================
-# ПРОТОКОЛЫ СОБРАНИЙ
+# ПРОТОКОЛЫ СОБРАНИЙ (ВРУЧНУЮ И ЧЕРЕЗ ИИ ПО РАСШИФРОВКЕ)
 # ==========================================
 
-@app.post("/api/protocols/generate")
-async def generate_protocol(
-    agenda: str = Form(...),
-    mode: str = Form("ai"),
-    meeting_time: str = Form(""),
-    meeting_place: str = Form(""),
-    protocol_number: str = Form("___"),
-    transcript_text: str = Form(""),
-    file: UploadFile | None = File(default=None),
-    tg_user: dict = Depends(get_tg_user),
-):
-    _require_roles(
-        tg_user,
-        PROTOCOL_ROLES,
-        "Создавать протоколы собраний могут только Председатель и Секретарь.",
-    )
-    uid = int(tg_user["id"])
+def _extract_transcript_from_upload(file_name: str, content_type: str, raw_bytes: bytes, uid: int) -> str:
+    fname = (file_name or "").lower()
+    ctype = (content_type or "").lower()
+    audio_exts = {
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".m4a": "audio/mp4",
+        ".ogg": "audio/ogg",
+        ".oga": "audio/ogg",
+        ".aac": "audio/aac",
+        ".flac": "audio/flac",
+        ".webm": "audio/webm",
+    }
+    matched_audio_mime = None
+    for ext, mt in audio_exts.items():
+        if fname.endswith(ext):
+            matched_audio_mime = mt
+            break
 
-    agenda_clean = format_agenda_list(agenda.strip())
-    if len(agenda_clean) < 3:
-        raise HTTPException(status_code=400, detail="Введите пункты повестки собрания.")
-
-    final_time = meeting_time.strip() or datetime.now().strftime("%d.%m.%Y")
-    final_place = meeting_place.strip() or "Кабинет ПРОФ.ИСПО"
-    final_number = protocol_number.strip() or "___"
-
-    final_transcript: str | None = None
-
-    if mode == "transcript":
-        if file is not None and file.filename:
-            raw_bytes = await file.read()
-            if not raw_bytes:
-                raise HTTPException(status_code=400, detail="Загруженный файл пуст.")
-            fname = file.filename.lower()
-            ctype = (file.content_type or "").lower()
-
-            audio_exts = {
-                ".mp3": "audio/mpeg",
-                ".wav": "audio/wav",
-                ".m4a": "audio/mp4",
-                ".ogg": "audio/ogg",
-                ".oga": "audio/ogg",
-                ".aac": "audio/aac",
-                ".flac": "audio/flac",
-                ".webm": "audio/webm",
-            }
-            matched_audio_mime = None
-            for ext, mt in audio_exts.items():
-                if fname.endswith(ext):
-                    matched_audio_mime = mt
-                    break
-
-            if ctype.startswith("audio/") or matched_audio_mime:
-                mime_to_use = matched_audio_mime or ctype or "audio/ogg"
-                try:
-                    final_transcript = protocols.transcribe_audio_with_gemini(raw_bytes, mime_type=mime_to_use)
-                except Exception as e:
-                    raise HTTPException(status_code=500, detail=f"Ошибка расшифровки аудио через Gemini: {e}")
-
-                # Отправляем расшифровку .txt пользователю в Telegram
-                try:
-                    bot.send_document(
-                        chat_id=uid,
-                        document=(
-                            f"Расшифровка_{datetime.now().strftime('%d.%m.%Y')}.txt",
-                            io.BytesIO(final_transcript.encode("utf-8")),
-                        ),
-                        caption="📝 <b>Расшифровка аудио готова!</b>",
-                    )
-                except Exception:
-                    pass
-            elif fname.endswith(".docx"):
-                from docx import Document
-                doc_in = Document(io.BytesIO(raw_bytes))
-                final_transcript = "\n".join(p.text for p in doc_in.paragraphs if p.text.strip())
-            elif fname.endswith(".txt"):
-                final_transcript = raw_bytes.decode("utf-8", errors="replace").strip()
-            else:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Поддерживаются аудио (.mp3, .m4a, .ogg, .wav, .aac, .flac, .webm) и документы (.txt, .docx).",
-                )
-        elif transcript_text.strip():
-            final_transcript = transcript_text.strip()
-        else:
-            raise HTTPException(
-                status_code=400,
-                detail="Прикрепите аудио/текстовый файл или вставьте текст расшифровки.",
+    if ctype.startswith("audio/") or matched_audio_mime:
+        mime_to_use = matched_audio_mime or ctype or "audio/ogg"
+        transcript = protocols.transcribe_audio_with_gemini(raw_bytes, mime_type=mime_to_use)
+        try:
+            bot.send_document(
+                chat_id=uid,
+                document=(
+                    f"Расшифровка_{datetime.now().strftime('%d.%m.%Y')}.txt",
+                    io.BytesIO(transcript.encode("utf-8")),
+                ),
+                caption="📝 <b>Расшифровка аудио готова!</b>",
             )
+        except Exception:
+            pass
+        return transcript
 
-    team_members = db.get_all_users()
-    try:
-        result = protocols.create_and_sync_protocol(
-            agenda=agenda_clean,
-            meeting_time=final_time,
-            meeting_place=final_place,
-            team_members=team_members,
-            transcript=final_transcript,
-            protocol_number=final_number,
-        )
-    except Exception as e:
-        logger.error(f"Ошибка создания протокола: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Не удалось сформировать протокол: {e}")
+    if fname.endswith(".docx"):
+        from docx import Document
+        doc_in = Document(io.BytesIO(raw_bytes))
+        return "\n".join(p.text for p in doc_in.paragraphs if p.text.strip())
 
-    mode_label = "По расшифровке" if final_transcript else "Сгенерирован по повестке"
-    ai_note = "" if result["ai_used"] else f"\n⚠️ <i>ИИ не использован ({result['ai_error']}) — создан базовый шаблон.</i>"
+    if fname.endswith(".txt"):
+        return raw_bytes.decode("utf-8", errors="replace").strip()
+
+    raise HTTPException(
+        status_code=400,
+        detail="Поддерживаются аудио (.mp3, .m4a, .ogg, .wav, .aac, .flac, .webm) и документы (.txt, .docx).",
+    )
+
+
+def _deliver_protocol_result(uid: int, result: dict, mode_label: str) -> dict:
     if result["file_url"]:
         drive_info = f"🔗 <b>Google Диск:</b> {result['file_url']}"
     else:
         drive_info = f"⚠️ <i>Не удалось загрузить на Google Диск ({result.get('drive_error') or 'не настроен скрипт'}).</i>"
 
     caption = (
-        f"✅ <b>Протокол собрания готов!</b>\n\n"
-        f"⚙️ <b>Режим:</b> {mode_label}\n"
-        f"{drive_info}{ai_note}"
+        f"✅ <b>Протокол заседания профбюро ПРОФ.ИСПО готов!</b>\n\n"
+        f"⚙️ <b>Способ:</b> {mode_label}\n"
+        f"{drive_info}"
     )
 
     try:
@@ -883,13 +851,186 @@ async def generate_protocol(
     dl_token = _store_temp_doc(uid, result["filename"], result["doc_bytes"])
     return {
         "ok": True,
+        "mode": "generated",
         "filename": result["filename"],
         "file_url": result["file_url"],
         "drive_error": result["drive_error"],
-        "ai_used": result["ai_used"],
-        "ai_error": result["ai_error"],
         "download_token": dl_token,
     }
+
+
+@app.get("/api/protocols/context")
+def get_protocol_context(tg_user: dict = Depends(get_tg_user)):
+    _require_roles(
+        tg_user,
+        PROTOCOL_ROLES,
+        "Создавать протоколы собраний могут только Председатель и Секретарь.",
+    )
+    sorted_team = protocols.sort_team_by_roles(db.get_all_users())
+    members = []
+    for u in sorted_team:
+        members.append({
+            "user_id": u["user_id"],
+            "role": u["role"],
+            "official_role": memos.format_official_role(u["role"]),
+            "last_first": protocols.format_last_first(u),
+            "initials_surname": protocols.format_initials_surname(u),
+            "first_name": u["first_name"],
+            "last_name": u["last_name"],
+            "patronymic": u.get("patronymic") or "",
+        })
+    latest_meeting = db.get_latest_meeting()
+    return {
+        "members": members,
+        "today": datetime.now().strftime("%Y-%m-%d"),
+        "latest_meeting": latest_meeting,
+    }
+
+
+@app.post("/api/protocols/manual")
+def create_protocol_manual(data: ProtocolManualRequest, tg_user: dict = Depends(get_tg_user)):
+    _require_roles(
+        tg_user,
+        PROTOCOL_ROLES,
+        "Создавать протоколы собраний могут только Председатель и Секретарь.",
+    )
+    uid = int(tg_user["id"])
+
+    if not data.items:
+        raise HTTPException(status_code=400, detail="Добавьте хотя бы один пункт повестки / «Слушали:».")
+
+    items_payload = []
+    for it in data.items:
+        vote_dict = None
+        if it.vote and it.vote.enabled:
+            vote_dict = it.vote.model_dump()
+        items_payload.append({
+            "agenda_title": it.agenda_title.strip(),
+            "speaker": it.speaker.strip(),
+            "body": it.body.strip(),
+            "vote": vote_dict,
+        })
+
+    closing_dict = data.closing_votes.model_dump() if data.closing_votes else None
+    team_members = db.get_all_users()
+
+    try:
+        result = protocols.create_and_sync_protocol_manual(
+            items=items_payload,
+            team_members=team_members,
+            present_user_ids=data.present_user_ids,
+            extra_attendees=data.extra_attendees,
+            protocol_number=data.protocol_number,
+            meeting_date=data.meeting_date,
+            closing_votes=closing_dict,
+        )
+    except Exception as e:
+        logger.error(f"Ошибка ручного создания протокола: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Не удалось сформировать протокол: {e}")
+
+    return _deliver_protocol_result(uid, result, "Заполнен вручную")
+
+
+@app.post("/api/protocols/from-transcript")
+async def create_protocol_from_transcript(
+    action: str = Form("generate"),
+    protocol_number: str = Form(""),
+    meeting_date: str = Form(""),
+    present_user_ids: str = Form(""),
+    extra_attendees: str = Form(""),
+    agenda_hint: str = Form(""),
+    transcript_text: str = Form(""),
+    file: UploadFile | None = File(default=None),
+    tg_user: dict = Depends(get_tg_user),
+):
+    _require_roles(
+        tg_user,
+        PROTOCOL_ROLES,
+        "Создавать протоколы собраний могут только Председатель и Секретарь.",
+    )
+    uid = int(tg_user["id"])
+
+    # Разбираем состав присутствующих
+    parsed_present_ids: list[int] | None = None
+    if present_user_ids.strip():
+        try:
+            parsed_present_ids = [int(x) for x in json.loads(present_user_ids)]
+        except Exception:
+            parsed_present_ids = None
+
+    parsed_extra: list[str] = []
+    if extra_attendees.strip():
+        try:
+            raw_ex = json.loads(extra_attendees)
+            if isinstance(raw_ex, list):
+                parsed_extra = [str(x).strip() for x in raw_ex if str(x).strip()]
+        except Exception:
+            parsed_extra = [x.strip() for x in extra_attendees.split(",") if x.strip()]
+
+    # Получаем текст расшифровки (из файла или из текстового поля)
+    final_transcript = ""
+    if file is not None and file.filename:
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Загруженный файл пуст.")
+        try:
+            final_transcript = _extract_transcript_from_upload(file.filename, file.content_type or "", raw_bytes, uid)
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Ошибка обработки файла/аудио: {e}")
+    elif transcript_text.strip():
+        final_transcript = transcript_text.strip()
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Загрузите аудиозапись/файл расшифровки или вставьте текст расшифровки собрания.",
+        )
+
+    if len(final_transcript) < 10:
+        raise HTTPException(status_code=400, detail="Расшифровка слишком короткая.")
+
+    team_members = db.get_all_users()
+    attendees_count = len(parsed_present_ids) if parsed_present_ids is not None else len(team_members)
+    attendees_count = max(1, attendees_count)
+
+    try:
+        parsed_data = protocols.parse_transcript_to_protocol_items(
+            transcript=final_transcript,
+            team_members=team_members,
+            attendees_count=attendees_count,
+            agenda_hint=agenda_hint.strip() or None,
+        )
+    except Exception as e:
+        logger.error(f"Ошибка разбора расшифровки через Gemini: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Ошибка ИИ при разборе расшифровки: {e}")
+
+    # Если запрошен режим предпросмотра/правки — возвращаем структурированные поля для ручной формы
+    if action == "parse":
+        return {
+            "ok": True,
+            "mode": "parsed",
+            "items": parsed_data["items"],
+            "closing_vote": parsed_data["closing_vote"],
+        }
+
+    try:
+        result = protocols.create_and_sync_protocol_manual(
+            items=parsed_data["items"],
+            team_members=team_members,
+            present_user_ids=parsed_present_ids,
+            extra_attendees=parsed_extra,
+            protocol_number=protocol_number,
+            meeting_date=meeting_date,
+            closing_votes=parsed_data["closing_vote"],
+        )
+    except Exception as e:
+        logger.error(f"Ошибка формирования DOCX протокола по расшифровке: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Не удалось сформировать документ: {e}")
+
+    resp_data = _deliver_protocol_result(uid, result, "ИИ по расшифровке собрания")
+    resp_data["items_count"] = len(parsed_data["items"])
+    return resp_data
 
 
 @app.get("/api/files/{token}")

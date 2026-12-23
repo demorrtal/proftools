@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>ПРОФ.ИСПО — Мини-приложение</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./styles.css?v=2">
+  <link rel="stylesheet" href="./styles.css?v=3">
 </head>
 <body>
   <div id="app">
@@ -133,56 +133,104 @@
           </div>
         </div>
 
-        <!-- Подпанель: Протокол собрания (Председатель и Секретарь) -->
+        <!-- Подпанель: Протокол собрания профбюро (Председатель и Секретарь) -->
         <div id="doc-panel-protocol" class="doc-panel hidden">
           <div class="card">
             <div class="card-header-row">
-              <h2 class="card-title">📑 Протокол собрания</h2>
-              <button type="button" id="pullLatestAgendaBtn" class="btn btn-sm btn-secondary">📋 Из последнего собрания</button>
+              <h2 class="card-title">📑 Протокол заседания профбюро</h2>
+              <span class="pill-count" id="protoPresentCount">0 чел.</span>
             </div>
 
-            <form id="protocolForm" class="form-stack">
+            <!-- Общая шапка протокола (номер, дата, присутствующие из нового состава БД) -->
+            <div class="form-row-2">
               <div class="form-group">
-                <label class="form-label">Повестка собрания (каждый пункт с новой строки)</label>
-                <textarea id="protoAgenda" class="form-input" rows="4" placeholder="1. Подготовка к мероприятию&#10;2. Организационные вопросы" required></textarea>
+                <label class="form-label">Номер протокола</label>
+                <input type="text" id="protoNumber" class="form-input" placeholder="Например: 14">
+              </div>
+              <div class="form-group">
+                <label class="form-label">Дата заседания</label>
+                <input type="date" id="protoDate" class="form-input">
+              </div>
+            </div>
+
+            <div class="form-group">
+              <div class="label-row">
+                <label class="form-label">Присутствовали (состав профбюро из БД)</label>
+                <button type="button" id="protoToggleAllPresentBtn" class="btn-link">Снять всех</button>
+              </div>
+              <div id="protoAttendeesGrid" class="roles-grid"></div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Приглашённые / гости (необязательно, через запятую)</label>
+              <input type="text" id="protoExtraAttendees" class="form-input" placeholder="Например: И.И. Иванов, А.А. Петрова">
+            </div>
+
+            <div class="divider"></div>
+
+            <!-- Выбор способа заполнения: Вручную или ИИ по расшифровке -->
+            <div class="form-group">
+              <label class="form-label">Способ заполнения протокола</label>
+              <div class="sub-tabs" id="protoModeSwitch">
+                <button type="button" class="sub-tab active" data-proto-mode="manual">✏️ Заполнить вручную</button>
+                <button type="button" class="sub-tab" data-proto-mode="transcript">🤖 ИИ по расшифровке</button>
+              </div>
+            </div>
+
+            <!-- ВАРИАНТ 1: РУЧНОЕ ЗАПОЛНЕНИЕ -->
+            <form id="protoManualForm" class="form-stack">
+              <div class="card-header-row">
+                <label class="form-label">Повестка и пункты «Слушали:»</label>
+                <button type="button" id="pullLatestAgendaManualBtn" class="btn btn-sm btn-secondary">📋 Из последнего собрания</button>
               </div>
 
-              <div class="form-row-2">
-                <div class="form-group">
-                  <label class="form-label">Дата / время собрания</label>
-                  <input type="text" id="protoTime" class="form-input" placeholder="Сегодня">
+              <div id="protoItemsContainer" class="stack-list"></div>
+
+              <button type="button" id="addProtoItemBtn" class="btn btn-secondary btn-block">➕ Добавить пункт повестки</button>
+
+              <div class="proto-closing-box">
+                <div class="form-label">Итоговое голосование (закрытие собрания)</div>
+                <div class="vote-row-3">
+                  <div class="form-group">
+                    <label class="form-label">За</label>
+                    <input type="number" min="0" id="protoCloseFor" class="form-input" value="11">
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Против</label>
+                    <input type="number" min="0" id="protoCloseAgainst" class="form-input" value="0">
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Воздерж.</label>
+                    <input type="number" min="0" id="protoCloseAbstained" class="form-input" value="0">
+                  </div>
                 </div>
-                <div class="form-group">
-                  <label class="form-label">Место проведения</label>
-                  <input type="text" id="protoPlace" class="form-input" placeholder="Кабинет ПРОФ.ИСПО">
-                </div>
+              </div>
+
+              <button type="submit" id="submitProtoManualBtn" class="btn btn-primary btn-block">📑 Сформировать протокол (.docx)</button>
+            </form>
+
+            <!-- ВАРИАНТ 2: ЧЕРЕЗ ИИ ПО РАСШИФРОВКЕ -->
+            <form id="protoAiForm" class="form-stack hidden">
+              <div class="form-group">
+                <label class="form-label">Аудиозапись (.mp3, .m4a, .ogg, .wav) или файл расшифровки (.txt, .docx)</label>
+                <input type="file" id="protoAiFile" class="form-input file-input" accept="audio/*,.mp3,.m4a,.ogg,.oga,.wav,.aac,.flac,.webm,.txt,.docx">
               </div>
 
               <div class="form-group">
-                <label class="form-label">Номер протокола (необязательно)</label>
-                <input type="text" id="protoNumber" class="form-input" placeholder="Например: 14 (или оставить пустым)">
+                <label class="form-label">Или вставьте текст расшифровки собрания</label>
+                <textarea id="protoAiTranscript" class="form-input" rows="5" placeholder="Вставьте расшифровку собрания профбюро… ИИ сам разложит всё по пунктам и подставит актуальный состав профбюро."></textarea>
               </div>
 
               <div class="form-group">
-                <label class="form-label">Способ заполнения</label>
-                <div class="sub-tabs" id="protoModeSwitch">
-                  <button type="button" class="sub-tab active" data-proto-mode="ai">🤖 По повестке (ИИ)</button>
-                  <button type="button" class="sub-tab" data-proto-mode="transcript">🎙️ Аудио / расшифровка</button>
+                <div class="label-row">
+                  <label class="form-label">Повестка (необязательно — ИИ может выделить сам)</label>
+                  <button type="button" id="pullLatestAgendaAiBtn" class="btn-link">📋 Из последнего собрания</button>
                 </div>
+                <textarea id="protoAiAgendaHint" class="form-input" rows="3" placeholder="Оставьте пустым или укажите пункты повестки…"></textarea>
               </div>
 
-              <div id="protoTranscriptBlock" class="form-stack hidden">
-                <div class="form-group">
-                  <label class="form-label">Загрузить аудио (.mp3, .m4a, .ogg, .wav) или текст (.txt, .docx)</label>
-                  <input type="file" id="protoFile" class="form-input file-input" accept="audio/*,.mp3,.m4a,.ogg,.oga,.wav,.aac,.flac,.webm,.txt,.docx">
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Или вставьте текст расшифровки</label>
-                  <textarea id="protoTranscriptText" class="form-input" rows="4" placeholder="Текст расшифровки собрания…"></textarea>
-                </div>
-              </div>
-
-              <button type="submit" id="submitProtoBtn" class="btn btn-primary btn-block">📑 Сформировать протокол</button>
+              <button type="submit" id="submitProtoAiBtn" class="btn btn-primary btn-block">🤖 Сформировать протокол по расшифровке</button>
+              <button type="button" id="parseProtoAiToFormBtn" class="btn btn-secondary btn-block">✏️ Разобрать через ИИ в форму (чтобы проверить)</button>
             </form>
 
             <div id="protoResultBox" class="result-box hidden"></div>
@@ -425,6 +473,6 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script src="./app.js?v=2"></script>
+  <script src="./app.js?v=3"></script>
 </body>
 </html>

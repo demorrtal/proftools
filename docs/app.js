@@ -192,10 +192,6 @@
     $("userRoleBadge").textContent = state.profile.role;
     $("userAvatar").textContent = (state.profile.first_name || "П")[0].toUpperCase();
 
-    if (state.profile.patronymic && !$("roomMemoPatronymic").value) {
-      $("roomMemoPatronymic").value = state.profile.patronymic;
-    }
-
     renderProfileDetails();
     return true;
   }
@@ -1051,8 +1047,7 @@
     $("previewRoomMemoBtn").addEventListener("click", () => {
       haptic("light");
       const u = state.profile || {};
-      const patr = $("roomMemoPatronymic").value.trim() || u.patronymic || "";
-      const fioFull = [u.last_name, u.first_name, patr].filter(Boolean).join(" ").trim();
+      const fioFull = [u.last_name, u.first_name, u.patronymic].filter(Boolean).join(" ").trim();
       const room = $("roomMemoRoom").value.trim() || "___";
       const address = $("roomMemoAddress").value.trim() || "пр. Энгельса, 23";
       const targetDate = $("roomMemoDate").value.trim() || "___";
@@ -1094,7 +1089,6 @@
             address: $("roomMemoAddress").value.trim(),
             target_date: $("roomMemoDate").value.trim(),
             time_range: $("roomMemoTime").value.trim(),
-            patronymic: $("roomMemoPatronymic").value.trim(),
             purpose: $("roomMemoPurpose").value.trim(),
           }),
         });

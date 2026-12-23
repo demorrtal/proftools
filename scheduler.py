@@ -66,8 +66,24 @@ def notify_chairmen(bot, text: str):
         except Exception:
             pass
 
+def format_reminder_period(hours: int) -> str:
+    """Форматирует период напоминания в человекочитаемый вид (за 5 дней, за 3 часа и т.д.)."""
+    if hours >= 24 and hours % 24 == 0:
+        days = hours // 24
+        if days == 1:
+            return "за 1 день"
+        if 2 <= days <= 4:
+            return f"за {days} дня"
+        return f"за {days} дней"
+    if hours == 1:
+        return "за 1 час"
+    if 2 <= hours <= 4:
+        return f"за {hours} часа"
+    return f"за {hours} часов"
+
+
 def check_deadlines(bot):
-    """Проверка дедлайнов по всем активным задачам"""
+    """Проверка дедлайнов по всем активным задачам с учётом выбранных периодов напоминаний"""
     tasks = db.get_active_tasks()
     if not tasks:
         return
@@ -86,29 +102,25 @@ def check_deadlines(bot):
             continue
 
         delta = deadline_dt - now
-
-        reminded_5d = task["reminded_5d"]
-        reminded_3d = task["reminded_3d"]
-        reminded_1d = task["reminded_1d"]
         reminded_overdue = task["reminded_overdue"]
         deadline_str = deadline_dt.strftime("%d.%m.%Y в %H:%M")
+        configured_hours = sorted(task.get("reminder_hours") or [])
+        already_sent = set(task.get("reminded_hours") or [])
 
         # 1. Дедлайн пропущен (просрочка)
         if delta <= timedelta(seconds=0):
             if not reminded_overdue:
                 logger.info(f"Задача #{task_id} просрочена! Рассылка оповещений.")
-                
-                # Исполнителям
+
                 msg_assignees = (
                     f"🟩 <b>ВНИМАНИЕ: ДЕДЛАЙН ЗАДАЧИ ПРОПУЩЕН</b>\n\n"
                     f"🟢 <b>Задача #{task_id}:</b> {title}\n"
-                    f"🟢 <b>Дедлайн истек:</b> {deadline_str}\n"
+                    f"🟢 <b>Дедлайн истёк:</b> {deadline_str}\n"
                     f"🟢 <b>Поставил:</b> {task['creator_name']}\n\n"
                     f"<i>Информация о пропуске дедлайна передана Председателю.</i>"
                 )
                 send_notification(bot, target, msg_assignees)
 
-                # Председателю
                 msg_chairman = (
                     f"🟩 <b>ОПОВЕЩЕНИЕ О ПРОСРОЧКЕ ЗАДАЧИ</b>\n\n"
                     f"🟢 <b>Задача #{task_id}:</b> {title}\n"
@@ -119,43 +131,42 @@ def check_deadlines(bot):
                 )
                 notify_chairmen(bot, msg_chairman)
 
+                all_marked = sorted(already_sent | set(configured_hours))
                 db.update_task_reminders(
                     task_id=task_id,
                     reminded_5d=1,
                     reminded_3d=1,
                     reminded_1d=1,
                     reminded_overdue=1,
-                    status="overdue"
+                    status="overdue",
+                    reminded_hours=all_marked,
                 )
             continue
 
-        reminder_text = (
-            f"🟩 <b>НАПОМИНАНИЕ</b>\n\n"
-            f"🟢 <b>Задача #{task_id}:</b> {title}\n"
-            f"🟢 <b>Дедлайн:</b> {deadline_str}\n"
-            f"🟢 <b>Назначено:</b> {target_display}\n"
-            f"🟢 <b>Поставил:</b> {task['creator_name']}"
-        )
-
-        # 2. Напоминание за 1 день
-        if delta <= timedelta(days=1):
-            if not reminded_1d:
-                send_notification(bot, target, reminder_text)
-                db.update_task_reminders(task_id, reminded_5d=1, reminded_3d=1, reminded_1d=1, reminded_overdue=0)
-            continue
-
-        # 3. Напоминание за 3 дня
-        if delta <= timedelta(days=3):
-            if not reminded_3d:
-                send_notification(bot, target, reminder_text)
-                db.update_task_reminders(task_id, reminded_5d=1, reminded_3d=1, reminded_1d=0, reminded_overdue=0)
-            continue
-
-        # 4. Напоминание за 5 дней
-        if delta <= timedelta(days=5):
-            if not reminded_5d:
-                send_notification(bot, target, reminder_text)
-                db.update_task_reminders(task_id, reminded_5d=1, reminded_3d=0, reminded_1d=0, reminded_overdue=0)
+        # 2. Настраиваемые напоминания (от ближайшего к дедлайну к более ранним)
+        for hours in configured_hours:
+            if delta <= timedelta(hours=hours):
+                if hours not in already_sent:
+                    period_label = format_reminder_period(hours)
+                    reminder_text = (
+                        f"🟩 <b>НАПОМИНАНИЕ ({period_label})</b>\n\n"
+                        f"🟢 <b>Задача #{task_id}:</b> {title}\n"
+                        f"🟢 <b>Дедлайн:</b> {deadline_str}\n"
+                        f"🟢 <b>Назначено:</b> {target_display}\n"
+                        f"🟢 <b>Поставил:</b> {task['creator_name']}"
+                    )
+                    send_notification(bot, target, reminder_text)
+                    # Помечаем этот и все более ранние пороги как пройденные
+                    updated_sent = sorted(already_sent | {h for h in configured_hours if h >= hours})
+                    db.update_task_reminders(
+                        task_id=task_id,
+                        reminded_5d=1 if 120 in updated_sent else task["reminded_5d"],
+                        reminded_3d=1 if 72 in updated_sent else task["reminded_3d"],
+                        reminded_1d=1 if 24 in updated_sent else task["reminded_1d"],
+                        reminded_overdue=0,
+                        reminded_hours=updated_sent,
+                    )
+                break
 
 def start_scheduler_thread(bot):
     """Запуск фонового потока проверки дедлайнов (каждые 45 секунд)"""

@@ -17,7 +17,9 @@
     botUsername: "",
     taskFilter: "my",
     selectedTaskRoles: [],
+    selectedTaskReminders: [120, 72, 24],
     extendTaskId: null,
+    selectedExtendReminders: [120, 72, 24],
     protoMode: "manual",
     protoMembers: [],
     protoPresentIds: [],
@@ -166,9 +168,39 @@
     document.querySelectorAll(".protocol-only").forEach((el) => el.classList.toggle("hidden", !p.can_protocol));
   }
 
+  const REMINDER_PRESETS = [
+    { hours: 168, label: "За 7 дней" },
+    { hours: 120, label: "За 5 дней" },
+    { hours: 72, label: "За 3 дня" },
+    { hours: 48, label: "За 2 дня" },
+    { hours: 24, label: "За 1 день" },
+    { hours: 12, label: "За 12 часов" },
+    { hours: 3, label: "За 3 часа" },
+    { hours: 1, label: "За 1 час" },
+  ];
+
+  function checkAutoUpdate(serverVersion) {
+    const sv = String(serverVersion || "").trim();
+    const lv = String(window.APP_UI_VERSION || "").trim();
+    if (!sv || !lv || sv === lv) return false;
+    try {
+      const key = "proftools_auto_reloaded_v";
+      if (sessionStorage.getItem(key) === sv) return false;
+      sessionStorage.setItem(key, sv);
+    } catch (_) {}
+    const url = new URL(window.location.href);
+    url.searchParams.set("v", sv);
+    url.searchParams.set("_t", String(Date.now()));
+    window.location.replace(url.toString());
+    return true;
+  }
+
   // --- Load Profile & Bootstrap ---
   async function loadMe() {
     const data = await apiRequest("/api/me");
+    if (checkAutoUpdate(data.ui_version)) {
+      return false;
+    }
     state.roles = data.roles || [];
     state.takenRoles = data.taken_roles || [];
     state.permissions = data.permissions || state.permissions;
@@ -266,7 +298,7 @@
             state.permissions.is_admin && !isCompleted
               ? `<div class="task-actions">
                   <button class="btn btn-sm btn-success" data-complete-task="${t.id}">Выполнено</button>
-                  <button class="btn btn-sm btn-secondary" data-extend-task="${t.id}" data-extend-title="${esc(t.title)}" data-extend-dl="${esc(t.deadline_input || "")}">Продлить</button>
+                  <button class="btn btn-sm btn-secondary" data-extend-task="${t.id}" data-extend-title="${esc(t.title)}" data-extend-dl="${esc(t.deadline_input || "")}" data-extend-rem="${esc(JSON.stringify(t.reminder_hours || [120, 72, 24]))}">Продлить</button>
                 </div>`
               : "";
           return `
@@ -279,6 +311,7 @@
               <div class="task-meta">
                 <div>Кому: <b>${esc(t.target_roles_display)}</b></div>
                 <div>Дедлайн: <b>${esc(t.formatted_deadline)}</b></div>
+                ${t.reminders_display ? `<div>Напоминания: <b>${esc(t.reminders_display)}</b></div>` : ""}
                 <div>Поставил: ${esc(t.creator_name)}</div>
               </div>
               ${adminButtons}
@@ -300,6 +333,20 @@
         return `<button type="button" class="role-chip ${selected ? "selected" : ""}" data-role-chip="${esc(role)}">${esc(role)}</button>`;
       })
       .join("");
+  }
+
+  function renderRemindersGrid(containerId, selectedArr, kind) {
+    const container = $(containerId);
+    if (!container) return;
+    const noneSelected = selectedArr.length === 0;
+    const chips = REMINDER_PRESETS.map((p) => {
+      const sel = selectedArr.includes(p.hours);
+      return `<button type="button" class="role-chip ${sel ? "selected" : ""}" data-rem-kind="${kind}" data-rem-hours="${p.hours}">${esc(p.label)}</button>`;
+    });
+    chips.push(
+      `<button type="button" class="role-chip ${noneSelected ? "selected" : ""}" data-rem-kind="${kind}" data-rem-hours="0">Без напоминаний</button>`
+    );
+    container.innerHTML = chips.join("");
   }
 
   // --- Meetings & Cleaning ---
@@ -916,6 +963,12 @@
         state.extendTaskId = Number(extendBtn.dataset.extendTask);
         $("extendTaskTitle").textContent = `Задача #${state.extendTaskId}: ${extendBtn.dataset.extendTitle}`;
         $("extendDeadlineInput").value = extendBtn.dataset.extendDl || "";
+        try {
+          state.selectedExtendReminders = JSON.parse(extendBtn.dataset.extendRem || "[120,72,24]");
+        } catch (_) {
+          state.selectedExtendReminders = [120, 72, 24];
+        }
+        renderRemindersGrid("extendRemindersGrid", state.selectedExtendReminders, "extend");
         openModal("extendModal");
       }
     });
@@ -923,6 +976,7 @@
     // Open create task modal
     $("openCreateTaskBtn").addEventListener("click", () => {
       state.selectedTaskRoles = [];
+      state.selectedTaskReminders = [120, 72, 24];
       $("taskTitleInput").value = "";
       const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
       tomorrow.setMinutes(0, 0, 0);
@@ -931,8 +985,50 @@
         .slice(0, 16);
       $("taskDeadlineInput").value = localIso;
       renderRolesSelectionGrid();
+      renderRemindersGrid("taskRemindersGrid", state.selectedTaskReminders, "create");
       openModal("createTaskModal");
     });
+
+    function bindReminderGridEvents(containerId, resetBtnId, kind, getArr, setArr) {
+      $(containerId).addEventListener("click", (e) => {
+        const chip = e.target.closest(`[data-rem-kind="${kind}"]`);
+        if (!chip) return;
+        haptic("light");
+        const hrs = Number(chip.dataset.remHours);
+        if (hrs === 0) {
+          setArr([]);
+        } else {
+          let arr = getArr().slice();
+          if (arr.includes(hrs)) arr = arr.filter((x) => x !== hrs);
+          else arr.push(hrs);
+          arr.sort((a, b) => b - a);
+          setArr(arr);
+        }
+        renderRemindersGrid(containerId, getArr(), kind);
+      });
+
+      $(resetBtnId).addEventListener("click", () => {
+        haptic("light");
+        setArr([120, 72, 24]);
+        renderRemindersGrid(containerId, getArr(), kind);
+      });
+    }
+
+    bindReminderGridEvents(
+      "taskRemindersGrid",
+      "resetTaskRemindersBtn",
+      "create",
+      () => state.selectedTaskReminders,
+      (v) => { state.selectedTaskReminders = v; }
+    );
+
+    bindReminderGridEvents(
+      "extendRemindersGrid",
+      "resetExtendRemindersBtn",
+      "extend",
+      () => state.selectedExtendReminders,
+      (v) => { state.selectedExtendReminders = v; }
+    );
 
     $("toggleAllRolesBtn").addEventListener("click", () => {
       haptic("light");
@@ -976,6 +1072,7 @@
             title: $("taskTitleInput").value.trim(),
             target_roles: state.selectedTaskRoles,
             deadline: $("taskDeadlineInput").value,
+            reminder_hours: state.selectedTaskReminders,
           }),
         });
         haptic("success");
@@ -998,7 +1095,10 @@
       try {
         await apiRequest(`/api/tasks/${state.extendTaskId}/extend`, {
           method: "POST",
-          body: JSON.stringify({ new_deadline: $("extendDeadlineInput").value }),
+          body: JSON.stringify({
+            new_deadline: $("extendDeadlineInput").value,
+            reminder_hours: state.selectedExtendReminders,
+          }),
         });
         haptic("success");
         closeModal("extendModal");

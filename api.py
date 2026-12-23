@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timedelta
 from urllib.parse import parse_qsl, quote
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -23,13 +23,14 @@ from config import (
     LEADERSHIP_ROLES,
     PROTOCOL_ROLES,
     ROLES,
+    WEBAPP_VERSION,
     WORKPLAN_URL,
 )
 import database as db
 import memos
 import protocols
 from bot import bot, format_agenda_list, notify_memo_recipients
-from scheduler import send_notification
+from scheduler import format_reminder_period, send_notification
 
 logger = logging.getLogger("webapp_api")
 
@@ -44,6 +45,16 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["Content-Disposition"],
 )
+
+
+@app.middleware("http")
+async def disable_static_cache(request: Request, call_next):
+    resp = await call_next(request)
+    p = request.url.path
+    if p == "/" or p.endswith((".html", ".css", ".js", ".json")):
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        resp.headers["Pragma"] = "no-cache"
+    return resp
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DOCS_DIR = os.path.join(BASE_DIR, "docs")
@@ -199,10 +210,12 @@ class CreateTaskRequest(BaseModel):
     title: str
     target_roles: list[str] | str
     deadline: str
+    reminder_hours: list[int] | None = None
 
 
 class ExtendDeadlineRequest(BaseModel):
     new_deadline: str
+    reminder_hours: list[int] | None = None
 
 
 class CleaningDateRequest(BaseModel):
@@ -280,7 +293,12 @@ class ProtocolAgendaAiRequest(BaseModel):
 
 @app.get("/api/health")
 def health_check():
-    return {"ok": True, "service": "proftools-miniapp", "time": datetime.now().isoformat()}
+    return {
+        "ok": True,
+        "service": "proftools-miniapp",
+        "ui_version": WEBAPP_VERSION,
+        "time": datetime.now().isoformat(),
+    }
 
 
 @app.get("/api/me")
@@ -293,6 +311,7 @@ def get_me(tg_user: dict = Depends(get_tg_user)):
     if not user:
         return {
             "registered": False,
+            "ui_version": WEBAPP_VERSION,
             "tg_user": {
                 "id": uid,
                 "first_name": tg_user.get("first_name", ""),
@@ -314,6 +333,7 @@ def get_me(tg_user: dict = Depends(get_tg_user)):
     role = user["role"]
     return {
         "registered": True,
+        "ui_version": WEBAPP_VERSION,
         "user": user,
         "roles": ROLES,
         "taken_roles": taken_roles,
@@ -433,6 +453,9 @@ def get_tasks(
             item["target_roles_display"] = "ВСЕ" if ("ALL" in target) else ", ".join(target)
         else:
             item["target_roles_display"] = "ВСЕ" if target == "ALL" else str(target)
+
+        rh = item.get("reminder_hours") or []
+        item["reminders_display"] = ", ".join(format_reminder_period(h) for h in rh) if rh else "без напоминаний"
         formatted.append(item)
 
     return {"tasks": formatted, "is_admin": is_admin}
@@ -465,22 +488,31 @@ def create_task(data: CreateTaskRequest, tg_user: dict = Depends(get_tg_user)):
     creator_name = f"{creator['first_name']} {creator['last_name']}"
     creator_role = creator["role"]
 
+    clean_reminders = (
+        sorted({int(h) for h in data.reminder_hours if int(h) > 0}, reverse=True)
+        if data.reminder_hours is not None
+        else list(db.DEFAULT_REMINDER_HOURS)
+    )
+
     task_id = db.create_task(
         title=title,
         creator_id=int(tg_user["id"]),
         creator_name=f"{creator_name} ({creator_role})",
         target_roles=roles_val,
         deadline_iso=deadline_iso,
+        reminder_hours=clean_reminders,
     )
 
     is_all = "ALL" in roles_val
     target_display = "ВСЕ" if is_all else ", ".join(roles_val)
+    rem_display = ", ".join(format_reminder_period(h) for h in clean_reminders) if clean_reminders else "без напоминаний"
 
     notify_msg = (
         f"🟩 <b>НОВАЯ ЗАДАЧА</b>\n\n"
         f"{title}\n\n"
         f"🟢 <b>Кому:</b> {target_display}\n"
         f"🟢 <b>Дедлайн:</b> {deadline_display}\n"
+        f"🟢 <b>Напоминания:</b> {rem_display}\n"
         f"🟢 <b>Поставил:</b> {creator_name} ({creator_role})"
     )
     send_notification(bot, roles_val, notify_msg)
@@ -522,16 +554,28 @@ def extend_task(task_id: int, data: ExtendDeadlineRequest, tg_user: dict = Depen
         raise HTTPException(status_code=400, detail="Новый дедлайн должен быть в будущем.")
 
     delta = new_dt - now
+    effective_rh = (
+        sorted({int(h) for h in data.reminder_hours if int(h) > 0}, reverse=True)
+        if data.reminder_hours is not None
+        else (task.get("reminder_hours") or list(db.DEFAULT_REMINDER_HOURS))
+    )
+    already_passed = [h for h in effective_rh if delta <= timedelta(hours=h)]
     reset_flags = {
         "reminded_overdue": 0,
         "reminded_1d": 1 if delta <= timedelta(days=1) else 0,
         "reminded_3d": 1 if delta <= timedelta(days=3) else 0,
         "reminded_5d": 1 if delta <= timedelta(days=5) else 0,
     }
-    new_deadline_iso = new_dt.strftime("%Y-%m-%d %H:%M:%S")
+    new_deadline_iso = dt_iso = new_dt.strftime("%Y-%m-%d %H:%M:%S")
     new_deadline_display = new_dt.strftime("%d.%m.%Y в %H:%M")
 
-    db.extend_task_deadline(task_id, new_deadline_iso, reset_flags)
+    db.extend_task_deadline(
+        task_id,
+        new_deadline_iso,
+        reset_flags,
+        reminder_hours=effective_rh,
+        reminded_hours=already_passed,
+    )
 
     extend_msg = (
         f"🟩 <b>ПРОДЛЕНИЕ ДЕДЛАЙНА ПО ЗАДАЧЕ #{task_id}</b>\n\n"

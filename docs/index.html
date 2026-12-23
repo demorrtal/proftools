@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Raleway:ital,wght@0,200;0,300;0,400;0,600;0,800;0,900;1,200;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=12">
+  <link rel="stylesheet" href="./styles.css?v=13">
 </head>
 <body>
   <!-- Фирменная лёгкая текстура шума (Гайдлайн 2026, стр. 25) -->
@@ -486,6 +486,13 @@
             <label class="form-label">Дедлайн</label>
             <input type="datetime-local" id="taskDeadlineInput" class="form-input" required>
           </div>
+          <div class="form-group">
+            <div class="label-row">
+              <label class="form-label">Периоды напоминаний</label>
+              <button type="button" id="resetTaskRemindersBtn" class="btn-link">По умолчанию</button>
+            </div>
+            <div id="taskRemindersGrid" class="roles-grid"></div>
+          </div>
           <button type="submit" id="submitTaskBtn" class="btn btn-primary btn-block">Опубликовать задачу</button>
         </form>
       </div>
@@ -503,6 +510,13 @@
           <div class="form-group">
             <label class="form-label">Новый дедлайн</label>
             <input type="datetime-local" id="extendDeadlineInput" class="form-input" required>
+          </div>
+          <div class="form-group">
+            <div class="label-row">
+              <label class="form-label">Периоды напоминаний</label>
+              <button type="button" id="resetExtendRemindersBtn" class="btn-link">По умолчанию</button>
+            </div>
+            <div id="extendRemindersGrid" class="roles-grid"></div>
           </div>
           <button type="submit" id="confirmExtendBtn" class="btn btn-primary btn-block">Сохранить</button>
         </form>
@@ -571,6 +585,7 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script src="./app.js?v=12"></script>
+  <script>window.APP_UI_VERSION = "13";</script>
+  <script src="./app.js?v=13"></script>
 </body>
 </html>

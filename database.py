@@ -59,9 +59,19 @@ def init_db():
                 reminded_3d INTEGER NOT NULL DEFAULT 0,
                 reminded_1d INTEGER NOT NULL DEFAULT 0,
                 reminded_overdue INTEGER NOT NULL DEFAULT 0,
+                reminder_hours TEXT,
+                reminded_hours TEXT,
                 created_at TEXT NOT NULL
             )
         """)
+
+        # Автоматическая миграция таблицы tasks: настраиваемые периоды напоминаний
+        cursor.execute("PRAGMA table_info(tasks)")
+        task_columns = [row["name"] for row in cursor.fetchall()]
+        if "reminder_hours" not in task_columns:
+            cursor.execute("ALTER TABLE tasks ADD COLUMN reminder_hours TEXT")
+        if "reminded_hours" not in task_columns:
+            cursor.execute("ALTER TABLE tasks ADD COLUMN reminded_hours TEXT")
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS settings (
@@ -197,15 +207,62 @@ def update_user_patronymic(user_id: int, patronymic: str):
 
 # --- Задачи ---
 
-def create_task(title: str, creator_id: int, creator_name: str, target_roles: list[str] | str, deadline_iso: str) -> int:
+DEFAULT_REMINDER_HOURS = [120, 72, 24]  # 5 дней, 3 дня, 1 день
+
+
+def _hydrate_task_row(row) -> dict:
+    data = dict(row)
+    data["target_roles"] = json.loads(data["target_roles"])
+
+    raw_rh = data.get("reminder_hours")
+    if raw_rh is not None and str(raw_rh).strip() != "":
+        try:
+            rh = [int(x) for x in json.loads(raw_rh) if int(x) > 0]
+            data["reminder_hours"] = sorted(set(rh), reverse=True)
+        except Exception:
+            data["reminder_hours"] = list(DEFAULT_REMINDER_HOURS)
+    else:
+        data["reminder_hours"] = list(DEFAULT_REMINDER_HOURS)
+
+    raw_sent = data.get("reminded_hours")
+    if raw_sent is not None and str(raw_sent).strip() != "":
+        try:
+            data["reminded_hours"] = sorted({int(x) for x in json.loads(raw_sent)})
+        except Exception:
+            data["reminded_hours"] = []
+    else:
+        sent = []
+        if data.get("reminded_5d"):
+            sent.append(120)
+        if data.get("reminded_3d"):
+            sent.append(72)
+        if data.get("reminded_1d"):
+            sent.append(24)
+        data["reminded_hours"] = sorted(set(sent))
+    return data
+
+
+def create_task(
+    title: str,
+    creator_id: int,
+    creator_name: str,
+    target_roles: list[str] | str,
+    deadline_iso: str,
+    reminder_hours: list[int] | None = None,
+) -> int:
     now = datetime.now().isoformat()
     target_json = json.dumps(target_roles, ensure_ascii=False)
+    if reminder_hours is None:
+        clean_hours = list(DEFAULT_REMINDER_HOURS)
+    else:
+        clean_hours = sorted({int(h) for h in reminder_hours if int(h) > 0}, reverse=True)
+    rh_json = json.dumps(clean_hours)
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO tasks (title, creator_id, creator_name, target_roles, deadline, status, created_at)
-            VALUES (?, ?, ?, ?, ?, 'active', ?)
-        """, (title, creator_id, creator_name, target_json, deadline_iso, now))
+            INSERT INTO tasks (title, creator_id, creator_name, target_roles, deadline, status, reminder_hours, reminded_hours, created_at)
+            VALUES (?, ?, ?, ?, ?, 'active', ?, '[]', ?)
+        """, (title, creator_id, creator_name, target_json, deadline_iso, rh_json, now))
         conn.commit()
         return cursor.lastrowid
 
@@ -216,9 +273,7 @@ def get_task(task_id: int):
         row = cursor.fetchone()
         if not row:
             return None
-        data = dict(row)
-        data["target_roles"] = json.loads(data["target_roles"])
-        return data
+        return _hydrate_task_row(row)
 
 def get_active_tasks():
     with get_connection() as conn:
@@ -228,13 +283,7 @@ def get_active_tasks():
             WHERE status != 'completed' 
             ORDER BY deadline ASC
         """)
-        rows = cursor.fetchall()
-        result = []
-        for row in rows:
-            item = dict(row)
-            item["target_roles"] = json.loads(item["target_roles"])
-            result.append(item)
-        return result
+        return [_hydrate_task_row(row) for row in cursor.fetchall()]
 
 def get_user_tasks(role: str):
     """Получить активные задачи, назначенные конкретной роли или ВСЕМ"""
@@ -255,13 +304,7 @@ def get_completed_tasks(limit: int = 50):
             WHERE status = 'completed' 
             ORDER BY id DESC LIMIT ?
         """, (limit,))
-        rows = cursor.fetchall()
-        result = []
-        for row in rows:
-            item = dict(row)
-            item["target_roles"] = json.loads(item["target_roles"])
-            result.append(item)
-        return result
+        return [_hydrate_task_row(row) for row in cursor.fetchall()]
 
 def complete_task(task_id: int):
     with get_connection() as conn:
@@ -269,37 +312,93 @@ def complete_task(task_id: int):
         cursor.execute("UPDATE tasks SET status = 'completed' WHERE id = ?", (task_id,))
         conn.commit()
 
-def extend_task_deadline(task_id: int, new_deadline_iso: str, reset_reminders: dict):
+def extend_task_deadline(
+    task_id: int,
+    new_deadline_iso: str,
+    reset_reminders: dict,
+    reminder_hours: list[int] | None = None,
+    reminded_hours: list[int] | None = None,
+):
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
-            UPDATE tasks 
-            SET deadline = ?,
-                status = 'active',
-                reminded_5d = ?,
-                reminded_3d = ?,
-                reminded_1d = ?,
-                reminded_overdue = ?
-            WHERE id = ?
-        """, (
-            new_deadline_iso,
-            reset_reminders.get("reminded_5d", 0),
-            reset_reminders.get("reminded_3d", 0),
-            reset_reminders.get("reminded_1d", 0),
-            reset_reminders.get("reminded_overdue", 0),
-            task_id
-        ))
+        if reminder_hours is not None:
+            clean_rh = sorted({int(h) for h in reminder_hours if int(h) > 0}, reverse=True)
+            rh_json = json.dumps(clean_rh)
+            sent_json = json.dumps(sorted({int(h) for h in (reminded_hours or [])}))
+            cursor.execute("""
+                UPDATE tasks 
+                SET deadline = ?,
+                    status = 'active',
+                    reminded_5d = ?,
+                    reminded_3d = ?,
+                    reminded_1d = ?,
+                    reminded_overdue = ?,
+                    reminder_hours = ?,
+                    reminded_hours = ?
+                WHERE id = ?
+            """, (
+                new_deadline_iso,
+                reset_reminders.get("reminded_5d", 0),
+                reset_reminders.get("reminded_3d", 0),
+                reset_reminders.get("reminded_1d", 0),
+                reset_reminders.get("reminded_overdue", 0),
+                rh_json,
+                sent_json,
+                task_id
+            ))
+        else:
+            sent_json = json.dumps(sorted({int(h) for h in (reminded_hours or [])}))
+            cursor.execute("""
+                UPDATE tasks 
+                SET deadline = ?,
+                    status = 'active',
+                    reminded_5d = ?,
+                    reminded_3d = ?,
+                    reminded_1d = ?,
+                    reminded_overdue = ?,
+                    reminded_hours = ?
+                WHERE id = ?
+            """, (
+                new_deadline_iso,
+                reset_reminders.get("reminded_5d", 0),
+                reset_reminders.get("reminded_3d", 0),
+                reset_reminders.get("reminded_1d", 0),
+                reset_reminders.get("reminded_overdue", 0),
+                sent_json,
+                task_id
+            ))
         conn.commit()
 
-def update_task_reminders(task_id: int, reminded_5d: int, reminded_3d: int, reminded_1d: int, reminded_overdue: int, status: str = None):
+def update_task_reminders(
+    task_id: int,
+    reminded_5d: int,
+    reminded_3d: int,
+    reminded_1d: int,
+    reminded_overdue: int,
+    status: str = None,
+    reminded_hours: list[int] | None = None,
+):
+    sent_json = json.dumps(sorted({int(h) for h in (reminded_hours or [])})) if reminded_hours is not None else None
     with get_connection() as conn:
         cursor = conn.cursor()
-        if status:
+        if status and sent_json is not None:
+            cursor.execute("""
+                UPDATE tasks 
+                SET reminded_5d = ?, reminded_3d = ?, reminded_1d = ?, reminded_overdue = ?, status = ?, reminded_hours = ?
+                WHERE id = ?
+            """, (reminded_5d, reminded_3d, reminded_1d, reminded_overdue, status, sent_json, task_id))
+        elif status:
             cursor.execute("""
                 UPDATE tasks 
                 SET reminded_5d = ?, reminded_3d = ?, reminded_1d = ?, reminded_overdue = ?, status = ?
                 WHERE id = ?
             """, (reminded_5d, reminded_3d, reminded_1d, reminded_overdue, status, task_id))
+        elif sent_json is not None:
+            cursor.execute("""
+                UPDATE tasks 
+                SET reminded_5d = ?, reminded_3d = ?, reminded_1d = ?, reminded_overdue = ?, reminded_hours = ?
+                WHERE id = ?
+            """, (reminded_5d, reminded_3d, reminded_1d, reminded_overdue, sent_json, task_id))
         else:
             cursor.execute("""
                 UPDATE tasks 

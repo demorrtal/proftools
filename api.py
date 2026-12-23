@@ -681,6 +681,9 @@ def create_empty_memo(data: EmptyMemoRequest, tg_user: dict = Depends(get_tg_use
         "file_url": result["file_url"],
         "google_synced": result["google_synced"],
         "google_error": result["google_error"],
+        "body_text": body_text,
+        "official_role": memos.format_official_role(user["role"]),
+        "signature_name": memos.format_signature_name(user["first_name"], user["last_name"]),
         "download_token": dl_token,
     }
 
@@ -788,6 +791,8 @@ def create_room_memo(data: RoomMemoRequest, tg_user: dict = Depends(get_tg_user)
         "google_synced": result["google_synced"],
         "google_error": result["google_error"],
         "body_text": result.get("body_text", ""),
+        "official_role": memos.format_official_role(user["role"]),
+        "signature_name": memos.format_signature_from_full_fio(fio_full, user["first_name"], user["last_name"]),
         "download_token": dl_token,
     }
 
@@ -845,7 +850,7 @@ def _extract_transcript_from_upload(file_name: str, content_type: str, raw_bytes
     )
 
 
-def _deliver_protocol_result(uid: int, result: dict, mode_label: str) -> dict:
+def _deliver_protocol_result(uid: int, result: dict, mode_label: str, preview_payload: dict | None = None) -> dict:
     if result["file_url"]:
         drive_info = f"🔗 <b>Google Диск:</b> {result['file_url']}"
     else:
@@ -867,7 +872,7 @@ def _deliver_protocol_result(uid: int, result: dict, mode_label: str) -> dict:
         logger.warning(f"Не удалось отправить протокол пользователю {uid} в ЛС: {e}")
 
     dl_token = _store_temp_doc(uid, result["filename"], result["doc_bytes"])
-    return {
+    out = {
         "ok": True,
         "mode": "generated",
         "filename": result["filename"],
@@ -875,6 +880,9 @@ def _deliver_protocol_result(uid: int, result: dict, mode_label: str) -> dict:
         "drive_error": result["drive_error"],
         "download_token": dl_token,
     }
+    if preview_payload is not None:
+        out["preview"] = preview_payload
+    return out
 
 
 @app.get("/api/protocols/context")
@@ -946,7 +954,17 @@ def create_protocol_manual(data: ProtocolManualRequest, tg_user: dict = Depends(
         logger.error(f"Ошибка ручного создания протокола: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Не удалось сформировать протокол: {e}")
 
-    return _deliver_protocol_result(uid, result, "Заполнен вручную")
+    return _deliver_protocol_result(
+        uid,
+        result,
+        "Заполнен вручную",
+        preview_payload={
+            "protocol_number": data.protocol_number,
+            "meeting_date": data.meeting_date,
+            "items": items_payload,
+            "closing_vote": closing_dict,
+        },
+    )
 
 
 @app.post("/api/protocols/from-agenda")
@@ -998,7 +1016,17 @@ def create_protocol_from_agenda(data: ProtocolAgendaAiRequest, tg_user: dict = D
         logger.error(f"Ошибка формирования DOCX протокола по повестке: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Не удалось сформировать документ: {e}")
 
-    resp_data = _deliver_protocol_result(uid, result, "ИИ по повестке собрания")
+    resp_data = _deliver_protocol_result(
+        uid,
+        result,
+        "ИИ по повестке собрания",
+        preview_payload={
+            "protocol_number": data.protocol_number,
+            "meeting_date": data.meeting_date,
+            "items": parsed_data["items"],
+            "closing_vote": parsed_data["closing_vote"],
+        },
+    )
     resp_data["items_count"] = len(parsed_data["items"])
     return resp_data
 
@@ -1100,7 +1128,17 @@ async def create_protocol_from_transcript(
         logger.error(f"Ошибка формирования DOCX протокола по расшифровке: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Не удалось сформировать документ: {e}")
 
-    resp_data = _deliver_protocol_result(uid, result, "ИИ по расшифровке собрания")
+    resp_data = _deliver_protocol_result(
+        uid,
+        result,
+        "ИИ по расшифровке собрания",
+        preview_payload={
+            "protocol_number": protocol_number,
+            "meeting_date": meeting_date,
+            "items": parsed_data["items"],
+            "closing_vote": parsed_data["closing_vote"],
+        },
+    )
     resp_data["items_count"] = len(parsed_data["items"])
     return resp_data
 

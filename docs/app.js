@@ -22,6 +22,10 @@
     protoMembers: [],
     protoPresentIds: [],
     protoItems: [],
+    agendaOnlyItems: [""],
+    transcriptAgendaItems: [],
+    lastProtoPreview: null,
+    lastMemoPreview: null,
     latestMeeting: null,
   };
 
@@ -492,9 +496,159 @@
       renderProtoAttendees();
       syncClosingVoteCount();
       renderProtoItems();
+      renderSimpleAgendaList("protoAgendaOnlyList", state.agendaOnlyItems, "agendaOnly");
+      renderSimpleAgendaList("protoTranscriptAgendaList", state.transcriptAgendaItems, "transcriptAgenda");
     } catch (err) {
       console.warn("Protocol context error:", err);
     }
+  }
+
+  function renderSimpleAgendaList(containerId, itemsArr, listKey) {
+    const container = $(containerId);
+    if (!container) return;
+    if (!itemsArr.length) {
+      container.innerHTML = `<div class="hint-text">Пункты не добавлены — ИИ выделит повестку из расшифровки сам.</div>`;
+      return;
+    }
+    container.innerHTML = itemsArr
+      .map(
+        (val, idx) => `
+        <div class="agenda-mini-row" data-slist="${listKey}" data-sidx="${idx}">
+          <span class="agenda-mini-num">${idx + 1}.</span>
+          <input type="text" class="form-input" data-sinput="${listKey}" value="${esc(val)}" placeholder="Пункт повестки…">
+          <button type="button" class="btn btn-sm btn-danger" data-sdel="${listKey}" data-sidx="${idx}">✕</button>
+        </div>
+      `
+      )
+      .join("");
+  }
+
+  // --- Document Preview Renderers ---
+  const MONTHS_RU = [
+    "января", "февраля", "марта", "апреля", "мая", "июня",
+    "июля", "августа", "сентября", "октября", "ноября", "декабря",
+  ];
+
+  function pluralizeVotes(n) {
+    const num = Math.max(0, Number(n) || 0);
+    if (num === 0) return "нет голосов";
+    const r100 = num % 100;
+    const r10 = num % 10;
+    if (r100 >= 11 && r100 <= 14) return `${num} голосов`;
+    if (r10 === 1) return `${num} голос`;
+    if (r10 >= 2 && r10 <= 4) return `${num} голоса`;
+    return `${num} голосов`;
+  }
+
+  function formatVoteLineJs(vFor, vAg, vAb) {
+    const f = Math.max(0, Number(vFor) || 0);
+    const a = Math.max(0, Number(vAg) || 0);
+    const ab = Math.max(0, Number(vAb) || 0);
+    let dec = "Решение не принято.";
+    if (f > 0 && a === 0 && ab === 0) dec = "Решение принято единогласно.";
+    else if (f > a) dec = "Решение принято большинством голосов.";
+    return `«за» — ${pluralizeVotes(f)}; «против» — ${pluralizeVotes(a)}; «воздержались» — ${pluralizeVotes(ab)}. ${dec}`;
+  }
+
+  function openProtocolPreview(payload) {
+    const num = (payload.protocol_number || "").trim() || "___";
+    const dStr = payload.meeting_date || $("protoDate").value || "";
+    const dt = dStr ? new Date(dStr + "T12:00:00") : new Date();
+    const validDt = isNaN(dt.getTime()) ? new Date() : dt;
+    const dateLine = `№${num} от ${validDt.getDate()} ${MONTHS_RU[validDt.getMonth()]} ${validDt.getFullYear()} г.`;
+
+    const chairman = state.protoMembers.find((m) => m.role === "Председатель");
+    const secretary = state.protoMembers.find((m) => m.role === "Секретарь");
+    const chairShort = chairman ? chairman.initials_surname : "О.А. Соколенко";
+    const chairSpaced = chairman
+      ? `${(chairman.first_name || "О")[0]}. ${chairman.patronymic ? chairman.patronymic[0] + ". " : ""}${chairman.last_name}`
+      : "О. А. Соколенко";
+    const chairLF = chairman ? chairman.last_first : "Соколенко Олег";
+    const secShort = secretary ? secretary.initials_surname : "Л.В. Петлеван";
+
+    const presentMembers = state.protoMembers.filter((m) => state.protoPresentIds.includes(m.user_id));
+    const extras = getProtoExtraAttendeesList();
+    const attendeesAll = [...presentMembers.map((m) => m.initials_surname), ...extras];
+    const attendeesStr = attendeesAll.length ? attendeesAll.join(", ") : "члены профбюро ПРОФ.ИСПО";
+
+    const items = payload.items || [];
+    const agendaHtml = items
+      .map((it, idx) => `<div class="doc-p-left">${idx + 1}. ${esc((it.agenda_title || "").replace(/^\d+[\.\)]\s*/, "") || `Вопрос ${idx + 1}.`)}</div>`)
+      .join("");
+
+    const heardHtml = items
+      .map((it, idx) => {
+        const bodyLines = (it.body || "").split("\n").map((s) => s.trim()).filter(Boolean);
+        const bodyHtml = bodyLines.length
+          ? bodyLines.map((ln) => `<div class="doc-p">${esc(ln)}</div>`).join("")
+          : `<div class="doc-p">Вопрос рассмотрен, информация принята к сведению.</div>`;
+        let voteHtml = "";
+        if (it.vote && it.vote.enabled !== false) {
+          const q = (it.vote.question || "").trim();
+          if (q) voteHtml += `<div class="doc-p">${esc(q)}</div>`;
+          voteHtml += `<div class="doc-p"><span class="doc-vote-label">Результаты голосования: </span>${esc(formatVoteLineJs(it.vote.votes_for, it.vote.votes_against, it.vote.votes_abstained))}</div>`;
+        }
+        return `<div class="doc-section-head">${idx + 1}. Слушали:</div>${bodyHtml}${voteHtml}`;
+      })
+      .join("");
+
+    const cv = payload.closing_vote || {
+      votes_for: Number($("protoCloseFor").value || presentMembers.length),
+      votes_against: Number($("protoCloseAgainst").value || 0),
+      votes_abstained: Number($("protoCloseAbstained").value || 0),
+    };
+
+    $("docPreviewTitle").textContent = "👁️ Предпросмотр протокола";
+    $("docPreviewPaper").innerHTML = `
+      <table class="doc-tbl">
+        <tr><td>Первичная профсоюзная организация обучающихся СПбПУ Петра Великого Общероссийского профсоюза образования</td></tr>
+        <tr><td>Профсоюзная организация Института среднего профессионального образования</td></tr>
+      </table>
+      <div class="doc-center doc-title">ПРОТОКОЛ ЗАСЕДАНИЯ</div>
+      <div class="doc-center">заседания профбюро ПРОФ.ИСПО</div>
+      <div class="doc-center" style="margin-bottom:10px;">${esc(dateLine)}</div>
+      <div class="doc-p-left">Председательствующий — ${esc(chairShort)}, председатель ПРОФ.ИСПО.</div>
+      <div class="doc-p-left">Секретарь — ${esc(secShort)}.</div>
+      <div class="doc-p-left" style="margin-bottom:8px;">Присутствовали: ${esc(attendeesStr)}.</div>
+      <div class="doc-section-head">Повестка собрания:</div>
+      ${agendaHtml}
+      ${heardHtml}
+      <div class="doc-p doc-indent" style="margin-top:12px;">${esc(chairLF)} поставил вопрос о закрытии собрания ПРОФ.ИСПО на голосование:</div>
+      <div class="doc-p"><span class="doc-vote-label">Результаты голосования: </span>${esc(formatVoteLineJs(cv.votes_for, cv.votes_against, cv.votes_abstained))}</div>
+      <div class="doc-sign">
+        <div>Председатель</div>
+        <div>${esc(chairSpaced)}</div>
+      </div>
+    `;
+    openModal("docPreviewModal");
+  }
+
+  function openMemoPreview(payload) {
+    const today = new Date();
+    const dd = String(today.getDate()).padStart(2, "0");
+    const mm = String(today.getMonth() + 1).padStart(2, "0");
+    const dateStr = payload.date_str || `${dd}.${mm}.${today.getFullYear()}`;
+    const numStr = payload.memo_number != null ? payload.memo_number : "___";
+    const u = state.profile || {};
+    const officialRole = payload.official_role || `${u.role || "Активист"} ПРОФ.ИСПО`;
+    const sigName = payload.signature_name || `${(u.first_name || "")[0] || ""}. ${u.patronymic ? u.patronymic[0] + ". " : ""}${u.last_name || ""}`.trim();
+    const bodyLines = (payload.body_text || "").split("\n").map((s) => s.trim()).filter(Boolean);
+
+    $("docPreviewTitle").textContent = "👁️ Предпросмотр служебной записки";
+    $("docPreviewPaper").innerHTML = `
+      <div class="doc-right" style="margin-bottom:12px;">
+        Директору ИСПО СПбПУ<br>Р. А. Байбикову
+      </div>
+      <div class="doc-center doc-title">СЛУЖЕБНАЯ ЗАПИСКА</div>
+      <div class="doc-center" style="margin-bottom:12px;">№ ${esc(numStr)} от ${esc(dateStr)}</div>
+      <div class="doc-center" style="margin-bottom:8px;">Уважаемый Роман Анатольевич!</div>
+      ${bodyLines.map((ln) => `<div class="doc-p doc-indent">${esc(ln)}</div>`).join("")}
+      <div class="doc-sign doc-right">
+        <div>${esc(officialRole)}</div>
+        <div style="margin-top:8px;">________________ ${esc(sigName)}</div>
+      </div>
+    `;
+    openModal("docPreviewModal");
   }
 
   function syncClosingVoteCount() {
@@ -860,12 +1014,44 @@
       });
     });
 
+    // Preview Room Memo before sending
+    $("previewRoomMemoBtn").addEventListener("click", () => {
+      haptic("light");
+      const u = state.profile || {};
+      const patr = $("roomMemoPatronymic").value.trim() || u.patronymic || "";
+      const fioFull = [u.last_name, u.first_name, patr].filter(Boolean).join(" ").trim();
+      const room = $("roomMemoRoom").value.trim() || "___";
+      const address = $("roomMemoAddress").value.trim() || "пр. Энгельса, 23";
+      const targetDate = $("roomMemoDate").value.trim() || "___";
+      const timeRaw = $("roomMemoTime").value.trim() || "___";
+      const timeFmt = /^(\d{1,2}[:.]\d{2})\s*[-–—]\s*(\d{1,2}[:.]\d{2})$/.test(timeRaw)
+        ? timeRaw.replace(/^(\d{1,2})[:.](\d{2})\s*[-–—]\s*(\d{1,2})[:.](\d{2})$/, "с $1:$2 до $3:$4")
+        : timeRaw;
+      const roomPhrase = room.includes(",") || room.toLowerCase().includes(" и ") ? `к аудиториям ${room}` : `к аудитории ${room}`;
+      const pClean = ($("roomMemoPurpose").value.trim() || "проведения мероприятия").replace(/\.$/, "");
+      const pLow = pClean.toLowerCase();
+      const purposeSentence = pLow.startsWith("для ")
+        ? pClean[0].toUpperCase() + pClean.slice(1)
+        : pLow.startsWith("проведения ")
+        ? `Для ${pClean}`
+        : `Для проведения ${pClean}`;
+
+      const bodyText = `Я, ${fioFull}, прошу предоставить доступ ${roomPhrase} в корпусе по адресу: ${address} на ${targetDate} ${timeFmt}. ${purposeSentence}. Обязуюсь взять на себя все обязательства по сохранению чистоты и целостности аудитории.`;
+      openMemoPreview({ body_text: bodyText });
+    });
+
+    // Preview Empty Memo before sending
+    $("previewEmptyMemoBtn").addEventListener("click", () => {
+      haptic("light");
+      openMemoPreview({ body_text: $("emptyMemoBody").value.trim() || "(текст служебной записки не заполнен)" });
+    });
+
     // Submit Room Memo
     $("roomMemoForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = $("submitRoomMemoBtn");
       btn.disabled = true;
-      btn.textContent = "⏳ Формирую документ…";
+      btn.textContent = "⏳ Формирую…";
       try {
         const res = await apiRequest("/api/memos/room", {
           method: "POST",
@@ -880,7 +1066,8 @@
           }),
         });
         haptic("success");
-        showDocResult($("memoResultBox"), res, "Служебная записка готова и отправлена в чат!");
+        state.lastMemoPreview = res;
+        showDocResult($("memoResultBox"), res, "Служебная записка готова и отправлена в чат!", () => openMemoPreview(res));
         showToast("Служебная записка создана!", "success");
         await loadMe();
       } catch (err) {
@@ -888,7 +1075,7 @@
         showToast(err.message, "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "📄 Сформировать и отправить";
+        btn.textContent = "📄 Сформировать";
       }
     });
 
@@ -897,7 +1084,7 @@
       e.preventDefault();
       const btn = $("submitEmptyMemoBtn");
       btn.disabled = true;
-      btn.textContent = "⏳ Формирую документ…";
+      btn.textContent = "⏳ Формирую…";
       try {
         const res = await apiRequest("/api/memos/empty", {
           method: "POST",
@@ -908,14 +1095,15 @@
           }),
         });
         haptic("success");
-        showDocResult($("memoResultBox"), res, "Служебная записка готова и отправлена в чат!");
+        state.lastMemoPreview = res;
+        showDocResult($("memoResultBox"), res, "Служебная записка готова и отправлена в чат!", () => openMemoPreview(res));
         showToast("Служебная записка создана!", "success");
       } catch (err) {
         haptic("error");
         showToast(err.message, "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "📄 Сформировать и отправить";
+        btn.textContent = "📄 Сформировать";
       }
     });
 
@@ -1030,23 +1218,97 @@
       showToast(`Подтянуто пунктов: ${lines.length}`, "success");
     });
 
-    // Pull latest agenda into Agenda-AI form
-    $("pullLatestAgendaOnlyBtn").addEventListener("click", () => {
+    // Preview Manual Protocol before generating
+    $("previewProtoManualBtn").addEventListener("click", () => {
       haptic("light");
-      if (!state.latestMeeting || !state.latestMeeting.agenda) {
-        showToast("В базе пока нет сохранённых собраний", "error");
-        return;
-      }
-      $("protoAgendaOnlyInput").value = state.latestMeeting.agenda;
-      showToast("Повестка подтянута!", "success");
+      openProtocolPreview({
+        protocol_number: $("protoNumber").value.trim(),
+        meeting_date: $("protoDate").value,
+        items: state.protoItems,
+        closing_vote: {
+          votes_for: Number($("protoCloseFor").value || 0),
+          votes_against: Number($("protoCloseAgainst").value || 0),
+          votes_abstained: Number($("protoCloseAbstained").value || 0),
+        },
+      });
     });
 
+    // Dynamic agenda lists for AI-by-agenda and AI-by-transcript modes
+    function bindSimpleAgendaHandlers(containerId, addBtnId, pullBtnId, listKey, getArr, setArr, minOne) {
+      $(addBtnId).addEventListener("click", () => {
+        haptic("light");
+        const arr = getArr();
+        arr.push("");
+        setArr(arr);
+        renderSimpleAgendaList(containerId, arr, listKey);
+      });
+
+      $(containerId).addEventListener("input", (e) => {
+        const row = e.target.closest(`[data-slist="${listKey}"]`);
+        if (!row) return;
+        const idx = Number(row.dataset.sidx);
+        const arr = getArr();
+        arr[idx] = e.target.value;
+      });
+
+      $(containerId).addEventListener("click", (e) => {
+        const del = e.target.closest(`[data-sdel="${listKey}"]`);
+        if (!del) return;
+        const idx = Number(del.dataset.sidx);
+        const arr = getArr();
+        arr.splice(idx, 1);
+        if (minOne && !arr.length) arr.push("");
+        setArr(arr);
+        renderSimpleAgendaList(containerId, arr, listKey);
+      });
+
+      $(pullBtnId).addEventListener("click", () => {
+        haptic("light");
+        if (!state.latestMeeting || !state.latestMeeting.agenda) {
+          showToast("В базе пока нет сохранённых собраний", "error");
+          return;
+        }
+        const lines = state.latestMeeting.agenda
+          .split("\n")
+          .map((l) => l.replace(/^\d+[\.\)]\s*/, "").trim())
+          .filter(Boolean);
+        if (!lines.length) {
+          showToast("Повестка пуста", "error");
+          return;
+        }
+        setArr(lines);
+        renderSimpleAgendaList(containerId, lines, listKey);
+        showToast(`Подтянуто пунктов: ${lines.length}`, "success");
+      });
+    }
+
+    bindSimpleAgendaHandlers(
+      "protoAgendaOnlyList",
+      "addAgendaOnlyItemBtn",
+      "pullLatestAgendaOnlyBtn",
+      "agendaOnly",
+      () => state.agendaOnlyItems,
+      (v) => { state.agendaOnlyItems = v; },
+      true
+    );
+
+    bindSimpleAgendaHandlers(
+      "protoTranscriptAgendaList",
+      "addTranscriptAgendaItemBtn",
+      "pullLatestAgendaAiBtn",
+      "transcriptAgenda",
+      () => state.transcriptAgendaItems,
+      (v) => { state.transcriptAgendaItems = v; },
+      false
+    );
+
     async function runAgendaAi(action) {
-      const agendaVal = $("protoAgendaOnlyInput").value.trim();
-      if (agendaVal.length < 3) {
-        showToast("Введите пункты повестки собрания", "error");
+      const cleaned = state.agendaOnlyItems.map((s) => s.trim()).filter(Boolean);
+      if (!cleaned.length) {
+        showToast("Добавьте хотя бы один пункт повестки", "error");
         return;
       }
+      const agendaVal = cleaned.map((line, i) => `${i + 1}. ${line}`).join("\n");
       const btnGen = $("submitProtoAgendaAiBtn");
       const btnParse = $("parseProtoAgendaToFormBtn");
       btnGen.disabled = true;
@@ -1075,7 +1337,13 @@
         if (action === "parse" && res.items) {
           applyParsedItemsToManualForm(res);
         } else {
-          showDocResult($("protoResultBox"), res, "Протокол по повестке готов и отправлен в чат!");
+          state.lastProtoPreview = res.preview || null;
+          showDocResult(
+            $("protoResultBox"),
+            res,
+            "Протокол по повестке готов и отправлен в чат!",
+            res.preview ? () => openProtocolPreview(res.preview) : null
+          );
           showToast("Протокол сформирован!", "success");
         }
       } catch (err) {
@@ -1098,17 +1366,6 @@
       runAgendaAi("parse");
     });
 
-    // Pull latest agenda into AI hint
-    $("pullLatestAgendaAiBtn").addEventListener("click", () => {
-      haptic("light");
-      if (!state.latestMeeting || !state.latestMeeting.agenda) {
-        showToast("В базе пока нет сохранённых собраний", "error");
-        return;
-      }
-      $("protoAiAgendaHint").value = state.latestMeeting.agenda;
-      showToast("Повестка подтянута!", "success");
-    });
-
     // Submit Manual Protocol
     $("protoManualForm").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -1118,7 +1375,7 @@
       }
       const btn = $("submitProtoManualBtn");
       btn.disabled = true;
-      btn.textContent = "⏳ Формирую протокол…";
+      btn.textContent = "⏳ Формирую…";
       try {
         const res = await apiRequest("/api/protocols/manual", {
           method: "POST",
@@ -1137,14 +1394,20 @@
           }),
         });
         haptic("success");
-        showDocResult($("protoResultBox"), res, "Протокол сформирован и отправлен в чат!");
+        state.lastProtoPreview = res.preview || null;
+        showDocResult(
+          $("protoResultBox"),
+          res,
+          "Протокол сформирован и отправлен в чат!",
+          res.preview ? () => openProtocolPreview(res.preview) : null
+        );
         showToast("Протокол готов!", "success");
       } catch (err) {
         haptic("error");
         showToast(err.message, "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "📑 Сформировать протокол (.docx)";
+        btn.textContent = "📑 Сформировать";
       }
     });
 
@@ -1169,13 +1432,16 @@
       }
 
       try {
+        const hintLines = state.transcriptAgendaItems.map((s) => s.trim()).filter(Boolean);
+        const hintStr = hintLines.map((line, i) => `${i + 1}. ${line}`).join("\n");
+
         const fd = new FormData();
         fd.append("action", action);
         fd.append("protocol_number", $("protoNumber").value.trim());
         fd.append("meeting_date", $("protoDate").value || "");
         fd.append("present_user_ids", JSON.stringify(state.protoPresentIds));
         fd.append("extra_attendees", JSON.stringify(getProtoExtraAttendeesList()));
-        fd.append("agenda_hint", $("protoAiAgendaHint").value.trim());
+        fd.append("agenda_hint", hintStr);
         fd.append("transcript_text", textVal);
         if (fileInput.files && fileInput.files[0]) {
           fd.append("file", fileInput.files[0]);
@@ -1190,7 +1456,13 @@
         if (action === "parse" && res.items) {
           applyParsedItemsToManualForm(res);
         } else {
-          showDocResult($("protoResultBox"), res, "Протокол по расшифровке готов и отправлен в чат!");
+          state.lastProtoPreview = res.preview || null;
+          showDocResult(
+            $("protoResultBox"),
+            res,
+            "Протокол по расшифровке готов и отправлен в чат!",
+            res.preview ? () => openProtocolPreview(res.preview) : null
+          );
           showToast("Протокол сформирован!", "success");
         }
       } catch (err) {
@@ -1367,8 +1639,11 @@
     });
   }
 
-  function showDocResult(box, res, title) {
+  function showDocResult(box, res, title, onPreview = null) {
     const dlUrl = res.download_token ? `${state.apiBase}/api/files/${encodeURIComponent(res.download_token)}` : "";
+    const previewBtn = onPreview
+      ? `<button type="button" class="btn btn-sm btn-secondary" data-preview-result="1">👁️ Предпросмотр</button>`
+      : "";
     const driveBtn = res.file_url
       ? `<button type="button" class="btn btn-sm btn-primary" data-ext-url="${esc(res.file_url)}">🔗 Google Диск</button>`
       : "";
@@ -1386,12 +1661,19 @@
       <div>Файл: <code>${esc(res.filename)}</code></div>
       ${numLine}
       ${warn}
-      <div class="result-actions">${driveBtn}${dlBtn}</div>
+      <div class="result-actions">${previewBtn}${driveBtn}${dlBtn}</div>
     `;
     box.classList.remove("hidden");
     box.querySelectorAll("[data-ext-url]").forEach((b) => {
       b.addEventListener("click", () => openExternal(b.dataset.extUrl));
     });
+    const pv = box.querySelector("[data-preview-result]");
+    if (pv && onPreview) {
+      pv.addEventListener("click", () => {
+        haptic("light");
+        onPreview();
+      });
+    }
   }
 
   // --- Init ---

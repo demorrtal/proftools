@@ -119,7 +119,16 @@ function doPost(e) {
         filename
       );
       const targetFolderId = PROTOCOL_FOLDER_ID || FOLDER_ID;
-      const folder = DriveApp.getFolderById(targetFolderId);
+      let folder;
+      try {
+        folder = DriveApp.getFolderById(targetFolderId);
+      } catch (folderErr) {
+        const email = Session.getEffectiveUser().getEmail() || "аккаунт скрипта";
+        return jsonResponse({
+          ok: false,
+          error: "Нет доступа к папке протоколов (" + targetFolderId + ") у аккаунта " + email + ". Выдайте этому аккаунту права Редактора на папку."
+        });
+      }
       const file = folder.createFile(blob);
       try {
         file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);

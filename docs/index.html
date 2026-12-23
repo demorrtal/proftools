@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>ПРОФ.ИСПО — Мини-приложение</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./styles.css?v=5">
+  <link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body>
   <div id="app">
@@ -106,7 +106,10 @@
                 <input type="text" id="roomMemoPurpose" class="form-input" placeholder="собрания ивент-отдела" required>
               </div>
 
-              <button type="submit" id="submitRoomMemoBtn" class="btn btn-primary btn-block">📄 Сформировать и отправить</button>
+              <div class="btn-row-2">
+                <button type="button" id="previewRoomMemoBtn" class="btn btn-secondary">👁️ Предпросмотр</button>
+                <button type="submit" id="submitRoomMemoBtn" class="btn btn-primary">📄 Сформировать</button>
+              </div>
             </form>
 
             <!-- Форма: Пустой шаблон -->
@@ -126,7 +129,10 @@
                 <textarea id="emptyMemoBody" class="form-input" rows="5" placeholder="Текст после «Уважаемый Роман Анатольевич!»" required></textarea>
               </div>
 
-              <button type="submit" id="submitEmptyMemoBtn" class="btn btn-primary btn-block">📄 Сформировать и отправить</button>
+              <div class="btn-row-2">
+                <button type="button" id="previewEmptyMemoBtn" class="btn btn-secondary">👁️ Предпросмотр</button>
+                <button type="submit" id="submitEmptyMemoBtn" class="btn btn-primary">📄 Сформировать</button>
+              </div>
             </form>
 
             <div id="memoResultBox" class="result-box hidden"></div>
@@ -207,18 +213,21 @@
                 </div>
               </div>
 
-              <button type="submit" id="submitProtoManualBtn" class="btn btn-primary btn-block">📑 Сформировать протокол (.docx)</button>
+              <div class="btn-row-2">
+                <button type="button" id="previewProtoManualBtn" class="btn btn-secondary">👁️ Предпросмотр</button>
+                <button type="submit" id="submitProtoManualBtn" class="btn btn-primary">📑 Сформировать</button>
+              </div>
             </form>
 
             <!-- ВАРИАНТ 2: ГЕНЕРАЦИЯ ИИ ПО ПОВЕСТКЕ -->
             <form id="protoAgendaAiForm" class="form-stack hidden">
-              <div class="form-group">
-                <div class="label-row">
-                  <label class="form-label">Повестка собрания (каждый пункт с новой строки)</label>
-                  <button type="button" id="pullLatestAgendaOnlyBtn" class="btn-link">📋 Из последнего собрания</button>
-                </div>
-                <textarea id="protoAgendaOnlyInput" class="form-input" rows="5" placeholder="1. Отчет о работе media-отдела&#10;2. Подготовка к мероприятию&#10;3. Разное" required></textarea>
+              <div class="card-header-row">
+                <label class="form-label">Пункты повестки собрания</label>
+                <button type="button" id="pullLatestAgendaOnlyBtn" class="btn btn-sm btn-secondary">📋 Из последнего собрания</button>
               </div>
+
+              <div id="protoAgendaOnlyList" class="stack-list"></div>
+              <button type="button" id="addAgendaOnlyItemBtn" class="btn btn-secondary btn-block">➕ Добавить пункт повестки</button>
 
               <button type="submit" id="submitProtoAgendaAiBtn" class="btn btn-primary btn-block">🤖 Сгенерировать протокол по повестке</button>
               <button type="button" id="parseProtoAgendaToFormBtn" class="btn btn-secondary btn-block">✏️ Заполнить форму через ИИ (чтобы проверить)</button>
@@ -236,13 +245,13 @@
                 <textarea id="protoAiTranscript" class="form-input" rows="5" placeholder="Вставьте расшифровку собрания профбюро… ИИ сам разложит всё по пунктам и подставит актуальный состав профбюро."></textarea>
               </div>
 
-              <div class="form-group">
-                <div class="label-row">
-                  <label class="form-label">Повестка (необязательно — ИИ может выделить сам)</label>
-                  <button type="button" id="pullLatestAgendaAiBtn" class="btn-link">📋 Из последнего собрания</button>
-                </div>
-                <textarea id="protoAiAgendaHint" class="form-input" rows="3" placeholder="Оставьте пустым или укажите пункты повестки…"></textarea>
+              <div class="card-header-row">
+                <label class="form-label">Повестка (необязательно — ИИ может выделить сам)</label>
+                <button type="button" id="pullLatestAgendaAiBtn" class="btn btn-sm btn-secondary">📋 Из последнего</button>
               </div>
+
+              <div id="protoTranscriptAgendaList" class="stack-list"></div>
+              <button type="button" id="addTranscriptAgendaItemBtn" class="btn btn-secondary btn-block">➕ Добавить пункт повестки</button>
 
               <button type="submit" id="submitProtoAiBtn" class="btn btn-primary btn-block">🤖 Сформировать протокол по расшифровке</button>
               <button type="button" id="parseProtoAiToFormBtn" class="btn btn-secondary btn-block">✏️ Разобрать через ИИ в форму (чтобы проверить)</button>
@@ -494,10 +503,22 @@
       </div>
     </div>
 
+    <!-- MODAL: Предпросмотр документа -->
+    <div id="docPreviewModal" class="modal-overlay">
+      <div class="modal-sheet modal-sheet-tall">
+        <div class="modal-header">
+          <h2 class="modal-title" id="docPreviewTitle">👁️ Предпросмотр документа</h2>
+          <button class="modal-close" data-close-modal="docPreviewModal">✕</button>
+        </div>
+        <div id="docPreviewPaper" class="doc-paper"></div>
+        <button type="button" class="btn btn-secondary btn-block" data-close-modal="docPreviewModal">Закрыть предпросмотр</button>
+      </div>
+    </div>
+
     <!-- Toast уведомление -->
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script src="./app.js?v=5"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>

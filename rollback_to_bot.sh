@@ -18,6 +18,8 @@ fi
 echo "🔄 Откат бота из бэкапа: $BACKUP_DIR"
 
 systemctl stop telegram-bot.service || true
+systemctl stop cloudpub.service 2>/dev/null || true
+systemctl disable cloudpub.service 2>/dev/null || true
 systemctl stop proftools-tunnel.service 2>/dev/null || true
 systemctl disable proftools-tunnel.service 2>/dev/null || true
 

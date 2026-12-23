@@ -45,7 +45,7 @@ def get_live_webapp_url() -> str:
 
 
 def configure_bot_miniapp_menu(webapp_url: str | None = None):
-    """Настраивает минимальные команды бота и кнопку MenuButtonWebApp."""
+    """Настраивает минимальные команды бота и кнопку MenuButtonWebApp (без эмодзи)."""
     url = (webapp_url or get_live_webapp_url()).strip()
     try:
         bot.delete_my_commands(scope=types.BotCommandScopeAllGroupChats())
@@ -59,7 +59,7 @@ def configure_bot_miniapp_menu(webapp_url: str | None = None):
         if url.startswith("https://"):
             bot.set_chat_menu_button(
                 menu_button=types.MenuButtonWebApp(
-                    text="📱 Приложение",
+                    text="Приложение",
                     web_app=types.WebAppInfo(url=url),
                 )
             )
@@ -114,23 +114,21 @@ def notify_memo_recipients(author_user_id: int, author_role: str, filename: str,
 
 
 def _send_miniapp_launcher(chat_id: int, user_id: int):
-    """Убирает старую клавиатуру и отправляет чистую кнопку запуска Mini App."""
+    """Убирает старую клавиатуру и отправляет чистую кнопку запуска Mini App (без эмодзи)."""
     url = get_live_webapp_url()
 
-    # Убираем старые Reply-кнопки, если они оставались у пользователя в чате
     try:
-        tmp = bot.send_message(chat_id, "⏳", reply_markup=types.ReplyKeyboardRemove(), disable_notification=True)
+        tmp = bot.send_message(chat_id, "...", reply_markup=types.ReplyKeyboardRemove(), disable_notification=True)
         bot.delete_message(chat_id, tmp.message_id)
     except Exception:
         pass
 
-    # Обновляем кнопку меню слева от поля ввода для этого чата
     if url.startswith("https://"):
         try:
             bot.set_chat_menu_button(
                 chat_id=chat_id,
                 menu_button=types.MenuButtonWebApp(
-                    text="📱 Приложение",
+                    text="Приложение",
                     web_app=types.WebAppInfo(url=url),
                 ),
             )
@@ -140,19 +138,19 @@ def _send_miniapp_launcher(chat_id: int, user_id: int):
     user = db.get_user(user_id)
     if user:
         greeting = (
-            f"👋 <b>{user['first_name']} {user['last_name']}</b> ({user['role']})\n\n"
-            f"Все задачи, документы, собрания, график уборки и команда теперь находятся в мини-приложении.\n"
+            f"<b>{user['first_name']} {user['last_name']}</b> ({user['role']})\n\n"
+            f"Все задачи, документы, собрания, график уборки и состав команды находятся в мини-приложении.\n"
             f"Напоминания о дедлайнах и уведомления продолжат приходить сюда."
         )
     else:
         greeting = (
-            "👋 <b>Добро пожаловать в ПРОФ.ИСПО!</b>\n\n"
+            "<b>Добро пожаловать в ПРОФ.ИСПО</b>\n\n"
             "Нажмите кнопку ниже, чтобы открыть мини-приложение и пройти регистрацию."
         )
 
     inline_kb = keyboards.get_miniapp_inline_keyboard(url) if url.startswith("https://") else None
     if not inline_kb:
-        greeting += "\n\n⚠️ <i>URL мини-приложения ещё не настроен на сервере.</i>"
+        greeting += "\n\n<i>URL мини-приложения ещё не настроен на сервере.</i>"
 
     bot.send_message(chat_id, greeting, reply_markup=inline_kb)
 
@@ -171,7 +169,7 @@ def handle_start(message: types.Message):
             pass
         bot.send_message(
             message.chat.id,
-            f"👋 Бот в группе используется для оповещений, напоминаний и команды <code>/all</code>.\n\n"
+            f"Бот в группе используется для оповещений, напоминаний и команды <code>/all</code>.\n\n"
             f"Чтобы открыть мини-приложение ПРОФ.ИСПО, перейдите в личные сообщения с ботом: {bot_username}",
             reply_markup=types.ReplyKeyboardRemove(),
         )
@@ -185,7 +183,7 @@ def handle_clear_menu(message: types.Message):
     """Скрытие кнопок меню в чате."""
     bot.send_message(
         message.chat.id,
-        "🧹 <b>Кнопки меню скрыты.</b>",
+        "<b>Кнопки меню скрыты.</b>",
         reply_markup=types.ReplyKeyboardRemove(),
     )
 
@@ -203,13 +201,13 @@ def handle_mention_all(message: types.Message):
     if not user or user["role"] not in LEADERSHIP_ROLES:
         bot.reply_to(
             message,
-            "⛔ Команду отметки всех участников (<code>/all</code>) могут использовать только <b>Председатель</b> и <b>1-й заместитель</b>.",
+            "Команду отметки всех участников (<code>/all</code>) могут использовать только <b>Председатель</b> и <b>1-й заместитель</b>.",
         )
         return
 
     users = db.get_all_users()
     if not users:
-        bot.reply_to(message, "⚠️ В базе бота пока нет зарегистрированных участников команды.")
+        bot.reply_to(message, "В базе бота пока нет зарегистрированных участников команды.")
         return
 
     parts = (message.text or "").split(maxsplit=1)
@@ -221,12 +219,12 @@ def handle_mention_all(message: types.Message):
             mention_link = f"@{u['username']}"
         else:
             mention_link = f'<a href="tg://user?id={u["user_id"]}">{u["first_name"]}</a>'
-        mentions.append(f"• <b>{u['role']}:</b> {mention_link}")
+        mentions.append(f"🟢 <b>{u['role']}:</b> {mention_link}")
 
     sender_name = f"{user['first_name']} {user['last_name']} ({user['role']})"
-    header_text = f"📢 <b>ВНИМАНИЕ ВСЕЙ КОМАНДЕ!</b>\n👤 <i>От: {sender_name}</i>\n"
-    body_text = f"\n💬 <b>Сообщение:</b>\n{custom_text}\n" if custom_text else ""
-    mentions_block = "\n👥 <b>Отметка участников:</b>\n" + "\n".join(mentions)
+    header_text = f"🟩 <b>ВНИМАНИЕ ВСЕЙ КОМАНДЕ</b>\n<i>От: {sender_name}</i>\n"
+    body_text = f"\n<b>Сообщение:</b>\n{custom_text}\n" if custom_text else ""
+    mentions_block = "\n<b>Отметка участников:</b>\n" + "\n".join(mentions)
     full_message = f"{header_text}{body_text}{mentions_block}"
 
     if message.chat.type in ["group", "supergroup"]:
@@ -259,14 +257,14 @@ def handle_mention_all(message: types.Message):
                 )
                 bot.send_message(
                     message.chat.id,
-                    "✅ <b>Сообщение с отметкой всей команды успешно отправлено в общую группу!</b>",
+                    "<b>Сообщение с отметкой всей команды отправлено в общую группу.</b>",
                 )
             except Exception as e:
-                bot.send_message(message.chat.id, f"⚠️ Не удалось отправить в группу: {e}")
+                bot.send_message(message.chat.id, f"Не удалось отправить в группу: {e}")
         else:
             bot.send_message(
                 message.chat.id,
-                "ℹ️ Команда <code>/all</code> предназначена для использования <b>внутри группы команды</b>.\n"
+                "Команда <code>/all</code> предназначена для использования <b>внутри группы команды</b>.\n"
                 "Чтобы привязать группу, отправьте команду <code>/set_group</code> в нужном чате.",
             )
 
@@ -285,7 +283,7 @@ def handle_new_chat_member(message: types.Message):
                 if not adder or adder["role"] not in ADMIN_ROLES:
                     bot.send_message(
                         message.chat.id,
-                        "⛔ <b>Ошибка доступа!</b>\n\n"
+                        "<b>Ошибка доступа.</b>\n\n"
                         "Добавлять бота в групповые чаты разрешено только <b>Председателю</b>.\n"
                         "Бот автоматически покидает этот чат.",
                     )
@@ -294,10 +292,9 @@ def handle_new_chat_member(message: types.Message):
 
                 bot.send_message(
                     message.chat.id,
-                    "👋 <b>Всем привет!</b> Я бот ПРОФ.ИСПО для управления задачами и напоминаний.\n\n"
-                    "Чтобы привязать этот чат как рабочий для оповещений по задачам <b>'ВСЕ'</b>, "
-                    "<b>Председатель</b> должен отправить в этот чат команду:\n"
-                    "👉 <code>/set_group</code>",
+                    "Бот ПРОФ.ИСПО подключён для управления задачами и напоминаний.\n\n"
+                    "Чтобы привязать этот чат для оповещений по задачам <b>«ВСЕ»</b>, "
+                    "<b>Председатель</b> должен отправить сюда команду: <code>/set_group</code>",
                 )
                 break
     except Exception as e:
@@ -309,7 +306,7 @@ def handle_set_group(message: types.Message):
     if message.chat.type not in ["group", "supergroup"]:
         bot.send_message(
             message.chat.id,
-            "⚠️ Команду <code>/set_group</code> нужно отправлять <b>внутри общего чата вашей команды</b>.",
+            "Команду <code>/set_group</code> нужно отправлять <b>внутри общего чата вашей команды</b>.",
         )
         return
 
@@ -317,7 +314,7 @@ def handle_set_group(message: types.Message):
     if not user or user["role"] not in ADMIN_ROLES:
         bot.send_message(
             message.chat.id,
-            "⛔ Привязать общий чат может только Председатель.",
+            "Привязать общий чат может только Председатель.",
             reply_markup=types.ReplyKeyboardRemove(),
         )
         return
@@ -330,15 +327,15 @@ def handle_set_group(message: types.Message):
     if thread_id:
         db.set_setting("general_topic_id", str(thread_id))
         db.save_forum_topic(thread_id, "Основная тема", chat_id)
-        topic_info = f"\n📌 <b>Тема форума:</b> ID <code>{thread_id}</code>"
+        topic_info = f"\nТема форума: ID <code>{thread_id}</code>"
     else:
-        topic_info = "\n📌 <b>Тема форума:</b> Основной раздел (без темы)."
+        topic_info = "\nТема форума: Основной раздел (без темы)."
 
     bot.send_message(
         message.chat.id,
-        f"✅ <b>Группа успешно привязана!</b>\n\n"
-        f"👥 Чат: <b>{chat_title}</b> (ID: <code>{chat_id}</code>){topic_info}\n\n"
-        f"<i>💡 Чтобы назначить конкретную тему форума, отправьте <code>/set_topic [Название]</code> внутри нужной ветки.</i>",
+        f"<b>Группа успешно привязана.</b>\n\n"
+        f"Чат: <b>{chat_title}</b> (ID: <code>{chat_id}</code>){topic_info}\n\n"
+        f"<i>Чтобы назначить конкретную тему форума, отправьте <code>/set_topic [Название]</code> внутри нужной ветки.</i>",
         message_thread_id=thread_id,
         reply_markup=types.ReplyKeyboardRemove(),
     )
@@ -349,7 +346,7 @@ def handle_set_topic(message: types.Message):
     if message.chat.type not in ["group", "supergroup"]:
         bot.send_message(
             message.chat.id,
-            "⚠️ Команду <code>/set_topic</code> нужно отправлять <b>внутри группы команды (в нужной теме форума)</b>.",
+            "Команду <code>/set_topic</code> нужно отправлять <b>внутри группы команды (в нужной теме форума)</b>.",
         )
         return
 
@@ -357,7 +354,7 @@ def handle_set_topic(message: types.Message):
     if not user or user["role"] not in ADMIN_ROLES:
         bot.send_message(
             message.chat.id,
-            "⛔ Настраивать тему задач может только Председатель.",
+            "Настраивать тему задач может только Председатель.",
             reply_markup=types.ReplyKeyboardRemove(),
         )
         return
@@ -376,7 +373,7 @@ def handle_set_topic(message: types.Message):
         db.set_setting("general_topic_id", str(thread_id))
         bot.send_message(
             message.chat.id,
-            f"✅ <b>Тема для задач 'ВСЕ' установлена:</b> {topic_title} (ID: <code>{thread_id}</code>)",
+            f"<b>Тема для задач «ВСЕ» установлена:</b> {topic_title} (ID: <code>{thread_id}</code>)",
             message_thread_id=thread_id,
             reply_markup=types.ReplyKeyboardRemove(),
         )
@@ -384,7 +381,7 @@ def handle_set_topic(message: types.Message):
         db.set_setting("general_topic_id", "")
         bot.send_message(
             message.chat.id,
-            f"ℹ️ Задачи для <b>'ВСЕ'</b> будут отправляться в основной раздел группы <b>{chat_title}</b>.",
+            f"Задачи для <b>«ВСЕ»</b> будут отправляться в основной раздел группы <b>{chat_title}</b>.",
             reply_markup=types.ReplyKeyboardRemove(),
         )
 
@@ -393,12 +390,12 @@ def handle_set_topic(message: types.Message):
 def handle_reset_topic(message: types.Message):
     user = db.get_user(message.from_user.id)
     if not user or user["role"] not in ADMIN_ROLES:
-        bot.send_message(message.chat.id, "⛔ Сбросить тему может только Председатель.")
+        bot.send_message(message.chat.id, "Сбросить тему может только Председатель.")
         return
     db.set_setting("general_topic_id", "")
     bot.send_message(
         message.chat.id,
-        "🔄 <b>Привязка к теме форума сброшена.</b> Задачи 'ВСЕ' будут приходить в общий чат группы.",
+        "<b>Привязка к теме форума сброшена.</b> Задачи «ВСЕ» будут приходить в общий чат группы.",
         reply_markup=types.ReplyKeyboardRemove(),
     )
 
@@ -409,7 +406,7 @@ def handle_reset_topic(message: types.Message):
 
 @bot.message_handler(func=lambda m: m.chat.type == "private", content_types=["text"])
 def handle_private_fallback(message: types.Message):
-    """Любое сообщение в ЛС (включая нажатие старых кнопок) переводит в Mini App и очищает старое меню."""
+    """Любое сообщение в ЛС переводит в Mini App и очищает старое меню."""
     _send_miniapp_launcher(message.chat.id, message.from_user.id)
 
 

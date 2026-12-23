@@ -216,7 +216,7 @@
 
   function openProfileModal(isEdit, tgUser = {}) {
     const u = state.profile;
-    $("profileModalTitle").textContent = isEdit ? "✏️ Редактировать профиль" : "👋 Регистрация в команде";
+    $("profileModalTitle").textContent = isEdit ? "Редактировать профиль" : "Регистрация в команде";
     $("profileModalSub").textContent = isEdit
       ? "Обновите данные вашего профиля:"
       : "Заполните профиль для работы в ПРОФ.ИСПО:";
@@ -257,7 +257,7 @@
         const emptyText =
           state.taskFilter === "completed"
             ? "Пока нет выполненных задач."
-            : "🎉 Активных задач нет!";
+            : "Активных задач нет.";
         container.innerHTML = `<div class="empty-state">${emptyText}</div>`;
         return;
       }
@@ -269,8 +269,8 @@
           const adminButtons =
             state.permissions.is_admin && !isCompleted
               ? `<div class="task-actions">
-                  <button class="btn btn-sm btn-success" data-complete-task="${t.id}">✅ Выполнено</button>
-                  <button class="btn btn-sm btn-secondary" data-extend-task="${t.id}" data-extend-title="${esc(t.title)}" data-extend-dl="${esc(t.deadline_input || "")}">⏳ Продлить</button>
+                  <button class="btn btn-sm btn-success" data-complete-task="${t.id}">Выполнено</button>
+                  <button class="btn btn-sm btn-secondary" data-extend-task="${t.id}" data-extend-title="${esc(t.title)}" data-extend-dl="${esc(t.deadline_input || "")}">Продлить</button>
                 </div>`
               : "";
           return `
@@ -281,9 +281,9 @@
               </div>
               <div class="task-title">${esc(t.title)}</div>
               <div class="task-meta">
-                <div>👥 Кому: <b>${esc(t.target_roles_display)}</b></div>
-                <div>⏰ Дедлайн: <b>${esc(t.formatted_deadline)}</b></div>
-                <div>👤 Поставил: ${esc(t.creator_name)}</div>
+                <div>Кому: <b>${esc(t.target_roles_display)}</b></div>
+                <div>Дедлайн: <b>${esc(t.formatted_deadline)}</b></div>
+                <div>Поставил: ${esc(t.creator_name)}</div>
               </div>
               ${adminButtons}
             </div>
@@ -291,13 +291,13 @@
         })
         .join("");
     } catch (err) {
-      container.innerHTML = `<div class="empty-state">⚠️ ${esc(err.message)}</div>`;
+      container.innerHTML = `<div class="empty-state">Ошибка: ${esc(err.message)}</div>`;
     }
   }
 
   function renderRolesSelectionGrid() {
     const isAll = state.selectedTaskRoles.includes("ALL");
-    $("toggleAllRolesBtn").textContent = isAll ? "Снять «ВСЕ»" : "⭐ Выбрать ВСЕ";
+    $("toggleAllRolesBtn").textContent = isAll ? "Снять «ВСЕ»" : "Выбрать ВСЕ";
     $("rolesGrid").innerHTML = state.roles
       .map((role) => {
         const selected = isAll || state.selectedTaskRoles.includes(role);
@@ -322,7 +322,7 @@
         .map(
           (m) => `
           <div class="item-row-col">
-            <div class="item-title">📅 ${esc(m.meeting_time)} — ${esc(m.meeting_place)}</div>
+            <div class="item-title">${esc(m.meeting_time)} — ${esc(m.meeting_place)}</div>
             <div class="item-sub">${esc(m.agenda)}</div>
             <div class="item-sub">Организатор: ${esc(m.creator_name)}</div>
           </div>
@@ -330,7 +330,7 @@
         )
         .join("");
     } catch (err) {
-      container.innerHTML = `<div class="empty-state">⚠️ ${esc(err.message)}</div>`;
+      container.innerHTML = `<div class="empty-state">Ошибка: ${esc(err.message)}</div>`;
     }
   }
 
@@ -346,12 +346,12 @@
       container.innerHTML = dates
         .map((d) => {
           const delBtn = state.permissions.can_clean
-            ? `<button class="btn btn-sm btn-danger" data-del-clean="${d.id}">🗑️</button>`
+            ? `<button class="btn btn-sm btn-danger" data-del-clean="${d.id}">Удалить</button>`
             : "";
           return `
             <div class="item-row">
               <div>
-                <div class="item-title">📅 ${esc(d.cleaning_date)}</div>
+                <div class="item-title">${esc(d.cleaning_date)}</div>
                 ${d.comment ? `<div class="item-sub">${esc(d.comment)}</div>` : ""}
               </div>
               ${delBtn}
@@ -360,7 +360,7 @@
         })
         .join("");
     } catch (err) {
-      container.innerHTML = `<div class="empty-state">⚠️ ${esc(err.message)}</div>`;
+      container.innerHTML = `<div class="empty-state">Ошибка: ${esc(err.message)}</div>`;
     }
   }
 
@@ -389,14 +389,14 @@
           const fio = [u.last_name, u.first_name, u.patronymic].filter(Boolean).join(" ");
           const detailsLines = [];
           const grpBd = [];
-          if (u.group_number) grpBd.push(`🎓 ${esc(u.group_number)}`);
-          if (u.birth_date) grpBd.push(`🎂 ${esc(u.birth_date)}`);
+          if (u.group_number) grpBd.push(`Гр. ${esc(u.group_number)}`);
+          if (u.birth_date) grpBd.push(`Д.р. ${esc(u.birth_date)}`);
           if (grpBd.length) detailsLines.push(grpBd.join(" · "));
 
           const contactParts = [];
           if (u.phone) {
             const cleanTel = u.phone.replace(/[^\d+]/g, "");
-            contactParts.push(`📞 <a href="tel:${esc(cleanTel)}" style="color:inherit;text-decoration:none;">${esc(u.phone)}</a>`);
+            contactParts.push(`<a href="tel:${esc(cleanTel)}" style="color:inherit;text-decoration:none;">${esc(u.phone)}</a>`);
           }
           if (u.username) contactParts.push(`@${esc(u.username)}`);
           if (contactParts.length) detailsLines.push(contactParts.join(" · "));
@@ -420,7 +420,7 @@
         })
         .join("");
     } catch (err) {
-      container.innerHTML = `<div class="empty-state">⚠️ ${esc(err.message)}</div>`;
+      container.innerHTML = `<div class="empty-state">Ошибка: ${esc(err.message)}</div>`;
     }
   }
 
@@ -436,10 +436,10 @@
         : `Группа ещё не привязана (отправьте <code>/set_group</code> в рабочем чате).`;
 
       const items = [
-        { thread_id: "none", title: "💬 Основной чат / без темы", active: activeId === "" },
+        { thread_id: "none", title: "Основной чат / без темы", active: activeId === "" },
         ...(data.topics || []).map((t) => ({
           thread_id: String(t.thread_id),
-          title: `📌 ${t.title} (ID: ${t.thread_id})`,
+          title: `${t.title} (ID: ${t.thread_id})`,
           active: activeId === String(t.thread_id),
         })),
       ];
@@ -449,13 +449,13 @@
           (t) => `
           <div class="item-row topic-row ${t.active ? "active" : ""}" data-select-topic="${esc(t.thread_id)}">
             <span class="item-title">${esc(t.title)}</span>
-            <span>${t.active ? "✅" : "◻️"}</span>
+            <span class="topic-dot"></span>
           </div>
         `
         )
         .join("");
     } catch (err) {
-      $("topicsList").innerHTML = `<div class="empty-state">⚠️ ${esc(err.message)}</div>`;
+      $("topicsList").innerHTML = `<div class="empty-state">Ошибка: ${esc(err.message)}</div>`;
     }
   }
 
@@ -631,7 +631,7 @@
       votes_abstained: Number($("protoCloseAbstained").value || 0),
     };
 
-    $("docPreviewTitle").textContent = "👁️ Предпросмотр протокола";
+    $("docPreviewTitle").textContent = "Предпросмотр протокола";
     $("docPreviewPaper").innerHTML = `
       <table class="doc-tbl">
         <tr><td>Первичная профсоюзная организация обучающихся СПбПУ Петра Великого Общероссийского профсоюза образования</td></tr>
@@ -667,7 +667,7 @@
     const sigName = payload.signature_name || `${(u.first_name || "")[0] || ""}. ${u.patronymic ? u.patronymic[0] + ". " : ""}${u.last_name || ""}`.trim();
     const bodyLines = (payload.body_text || "").split("\n").map((s) => s.trim()).filter(Boolean);
 
-    $("docPreviewTitle").textContent = "👁️ Предпросмотр служебной записки";
+    $("docPreviewTitle").textContent = "Предпросмотр служебной записки";
     $("docPreviewPaper").innerHTML = `
       <div class="doc-right" style="margin-bottom:12px;">
         Директору ИСПО СПбПУ<br>Р. А. Байбикову
@@ -749,7 +749,7 @@
 
             <label class="proto-vote-toggle">
               <input type="checkbox" data-pf="vote_enabled" ${v.enabled ? "checked" : ""}>
-              <span>🗳️ По этому пункту было голосование</span>
+              <span>По этому пункту было голосование</span>
             </label>
 
             <div class="proto-vote-fields ${v.enabled ? "" : "hidden"}">
@@ -1084,7 +1084,7 @@
       e.preventDefault();
       const btn = $("submitRoomMemoBtn");
       btn.disabled = true;
-      btn.textContent = "⏳ Формирую…";
+      btn.textContent = "Формирую…";
       try {
         const res = await apiRequest("/api/memos/room", {
           method: "POST",
@@ -1100,15 +1100,15 @@
         });
         haptic("success");
         state.lastMemoPreview = res;
-        showDocResult($("memoResultBox"), res, "Служебная записка готова и отправлена в чат!", () => openMemoPreview(res));
-        showToast("Служебная записка создана!", "success");
+        showDocResult($("memoResultBox"), res, "Служебная записка готова и отправлена в чат.", () => openMemoPreview(res));
+        showToast("Служебная записка создана", "success");
         await loadMe();
       } catch (err) {
         haptic("error");
         showToast(err.message, "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "📄 Сформировать";
+        btn.textContent = "Сформировать";
       }
     });
 
@@ -1117,7 +1117,7 @@
       e.preventDefault();
       const btn = $("submitEmptyMemoBtn");
       btn.disabled = true;
-      btn.textContent = "⏳ Формирую…";
+      btn.textContent = "Формирую…";
       try {
         const res = await apiRequest("/api/memos/empty", {
           method: "POST",
@@ -1129,14 +1129,14 @@
         });
         haptic("success");
         state.lastMemoPreview = res;
-        showDocResult($("memoResultBox"), res, "Служебная записка готова и отправлена в чат!", () => openMemoPreview(res));
-        showToast("Служебная записка создана!", "success");
+        showDocResult($("memoResultBox"), res, "Служебная записка готова и отправлена в чат.", () => openMemoPreview(res));
+        showToast("Служебная записка создана", "success");
       } catch (err) {
         haptic("error");
         showToast(err.message, "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "📄 Сформировать";
+        btn.textContent = "Сформировать";
       }
     });
 
@@ -1348,29 +1348,22 @@
       false
     );
 
-    async function runAgendaAi(action) {
+    async function runAgendaAiParse() {
       const agendaVal = formatSimpleAgendaForAi(state.agendaOnlyItems);
       if (!agendaVal) {
         showToast("Добавьте хотя бы один пункт повестки", "error");
         return;
       }
-      const btnGen = $("submitProtoAgendaAiBtn");
       const btnParse = $("parseProtoAgendaToFormBtn");
-      btnGen.disabled = true;
       btnParse.disabled = true;
-      const origGen = btnGen.textContent;
       const origParse = btnParse.textContent;
-      if (action === "generate") {
-        btnGen.textContent = "⏳ ИИ генерирует протокол…";
-      } else {
-        btnParse.textContent = "⏳ ИИ заполняет форму…";
-      }
+      btnParse.textContent = "ИИ заполняет форму…";
 
       try {
         const res = await apiRequest("/api/protocols/from-agenda", {
           method: "POST",
           body: JSON.stringify({
-            action,
+            action: "parse",
             protocol_number: $("protoNumber").value.trim(),
             meeting_date: $("protoDate").value || "",
             present_user_ids: state.protoPresentIds,
@@ -1379,36 +1372,21 @@
           }),
         });
         haptic("success");
-        if (action === "parse" && res.items) {
+        if (res.items) {
           applyParsedItemsToManualForm(res);
-        } else {
-          state.lastProtoPreview = res.preview || null;
-          showDocResult(
-            $("protoResultBox"),
-            res,
-            "Протокол по повестке готов и отправлен в чат!",
-            res.preview ? () => openProtocolPreview(res.preview) : null
-          );
-          showToast("Протокол сформирован!", "success");
         }
       } catch (err) {
         haptic("error");
         showToast(err.message, "error");
       } finally {
-        btnGen.disabled = false;
         btnParse.disabled = false;
-        btnGen.textContent = origGen;
         btnParse.textContent = origParse;
       }
     }
 
     $("protoAgendaAiForm").addEventListener("submit", (e) => {
       e.preventDefault();
-      runAgendaAi("generate");
-    });
-
-    $("parseProtoAgendaToFormBtn").addEventListener("click", () => {
-      runAgendaAi("parse");
+      runAgendaAiParse();
     });
 
     // Submit Manual Protocol
@@ -1420,7 +1398,7 @@
       }
       const btn = $("submitProtoManualBtn");
       btn.disabled = true;
-      btn.textContent = "⏳ Формирую…";
+      btn.textContent = "Формирую…";
       try {
         const res = await apiRequest("/api/protocols/manual", {
           method: "POST",
@@ -1443,20 +1421,20 @@
         showDocResult(
           $("protoResultBox"),
           res,
-          "Протокол сформирован и отправлен в чат!",
+          "Протокол сформирован и отправлен в чат.",
           res.preview ? () => openProtocolPreview(res.preview) : null
         );
-        showToast("Протокол готов!", "success");
+        showToast("Протокол готов", "success");
       } catch (err) {
         haptic("error");
         showToast(err.message, "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "📑 Сформировать";
+        btn.textContent = "Сформировать";
       }
     });
 
-    async function runTranscriptAi(action) {
+    async function runTranscriptAiParse() {
       const fileInput = $("protoAiFile");
       const textVal = $("protoAiTranscript").value.trim();
       if ((!fileInput.files || !fileInput.files[0]) && !textVal) {
@@ -1464,23 +1442,16 @@
         return;
       }
 
-      const btnGen = $("submitProtoAiBtn");
       const btnParse = $("parseProtoAiToFormBtn");
-      btnGen.disabled = true;
       btnParse.disabled = true;
-      const origGen = btnGen.textContent;
       const origParse = btnParse.textContent;
-      if (action === "generate") {
-        btnGen.textContent = "⏳ ИИ разбирает расшифровку… (до 1–2 мин)";
-      } else {
-        btnParse.textContent = "⏳ ИИ заполняет форму… (до 1–2 мин)";
-      }
+      btnParse.textContent = "ИИ разбирает расшифровку… (до 1–2 мин)";
 
       try {
         const hintStr = formatSimpleAgendaForAi(state.transcriptAgendaItems);
 
         const fd = new FormData();
-        fd.append("action", action);
+        fd.append("action", "parse");
         fd.append("protocol_number", $("protoNumber").value.trim());
         fd.append("meeting_date", $("protoDate").value || "");
         fd.append("present_user_ids", JSON.stringify(state.protoPresentIds));
@@ -1497,36 +1468,21 @@
         });
 
         haptic("success");
-        if (action === "parse" && res.items) {
+        if (res.items) {
           applyParsedItemsToManualForm(res);
-        } else {
-          state.lastProtoPreview = res.preview || null;
-          showDocResult(
-            $("protoResultBox"),
-            res,
-            "Протокол по расшифровке готов и отправлен в чат!",
-            res.preview ? () => openProtocolPreview(res.preview) : null
-          );
-          showToast("Протокол сформирован!", "success");
         }
       } catch (err) {
         haptic("error");
         showToast(err.message, "error");
       } finally {
-        btnGen.disabled = false;
         btnParse.disabled = false;
-        btnGen.textContent = origGen;
         btnParse.textContent = origParse;
       }
     }
 
     $("protoAiForm").addEventListener("submit", (e) => {
       e.preventDefault();
-      runTranscriptAi("generate");
-    });
-
-    $("parseProtoAiToFormBtn").addEventListener("click", () => {
-      runTranscriptAi("parse");
+      runTranscriptAiParse();
     });
 
     // Meetings modal
@@ -1686,22 +1642,22 @@
   function showDocResult(box, res, title, onPreview = null) {
     const dlUrl = res.download_token ? `${state.apiBase}/api/files/${encodeURIComponent(res.download_token)}` : "";
     const previewBtn = onPreview
-      ? `<button type="button" class="btn btn-sm btn-secondary" data-preview-result="1">👁️ Предпросмотр</button>`
+      ? `<button type="button" class="btn btn-sm btn-secondary" data-preview-result="1">Предпросмотр</button>`
       : "";
     const driveBtn = res.file_url
-      ? `<button type="button" class="btn btn-sm btn-primary" data-ext-url="${esc(res.file_url)}">🔗 Google Диск</button>`
+      ? `<button type="button" class="btn btn-sm btn-primary" data-ext-url="${esc(res.file_url)}">Google Диск</button>`
       : "";
     const dlBtn = dlUrl
-      ? `<button type="button" class="btn btn-sm btn-secondary" data-ext-url="${esc(dlUrl)}">⬇️ Скачать .docx</button>`
+      ? `<button type="button" class="btn btn-sm btn-secondary" data-ext-url="${esc(dlUrl)}">Скачать .docx</button>`
       : "";
     const numLine = res.memo_number != null ? `<div>№ документа: <b>${esc(res.memo_number)}</b></div>` : "";
     const warn =
       res.google_error || res.drive_error || res.ai_error
-        ? `<div class="hint-text">⚠️ ${esc(res.google_error || res.drive_error || res.ai_error)}</div>`
+        ? `<div class="hint-text">Примечание: ${esc(res.google_error || res.drive_error || res.ai_error)}</div>`
         : "";
 
     box.innerHTML = `
-      <div><b>✅ ${esc(title)}</b></div>
+      <div><b>${esc(title)}</b></div>
       <div>Файл: <code>${esc(res.filename)}</code></div>
       ${numLine}
       ${warn}
@@ -1720,13 +1676,24 @@
     }
   }
 
+  function applyBrandTheme() {
+    const scheme = tg?.colorScheme || (window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light");
+    document.documentElement.dataset.theme = scheme === "dark" ? "dark" : "light";
+    try {
+      tg?.setHeaderColor?.("#116062");
+      tg?.setBackgroundColor?.(scheme === "dark" ? "#1E1A1C" : "#F2FAF6");
+    } catch (_) {}
+  }
+
   // --- Init ---
   async function init() {
     if (tg) {
       tg.ready();
       tg.expand();
       state.initData = tg.initData || "";
+      tg.onEvent?.("themeChanged", applyBrandTheme);
     }
+    applyBrandTheme();
 
     state.apiBase = await resolveApiBase();
     if (!state.apiBase) {
@@ -1740,7 +1707,7 @@
     if (!state.initData) {
       showFatal(
         "Откройте через Telegram",
-        "Это мини-приложение работает внутри Telegram-бота. Нажмите кнопку «📱 Открыть приложение» в чате с ботом."
+        "Это мини-приложение работает внутри Telegram-бота. Нажмите кнопку «Открыть приложение ПРОФ.ИСПО» в чате с ботом."
       );
       return;
     }

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>ПРОФ.ИСПО — Мини-приложение</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./styles.css?v=7">
+  <link rel="stylesheet" href="./styles.css?v=8">
 </head>
 <body>
   <div id="app">
@@ -18,12 +18,17 @@
           <div class="user-role-badge" id="userRoleBadge">ПРОФ.ИСПО</div>
         </div>
       </div>
-      <button class="icon-btn" id="refreshBtn" title="Обновить данные" aria-label="Обновить">↻</button>
+      <button class="icon-btn" id="refreshBtn" title="Обновить данные" aria-label="Обновить">
+        <svg class="nav-svg" style="width:18px;height:18px" viewBox="0 0 24 24">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+          <polyline points="21 3 21 9 15 9"/>
+        </svg>
+      </button>
     </header>
 
     <!-- Состояние ошибки подключения / открытия вне Telegram -->
     <div id="fatalBanner" class="fatal-banner hidden">
-      <div class="fatal-icon">⚠️</div>
+      <div class="fatal-mark"></div>
       <div class="fatal-title" id="fatalTitle">Нет подключения к серверу</div>
       <div class="fatal-text" id="fatalText"></div>
       <button id="retryInitBtn" class="btn btn-primary">Повторить</button>
@@ -51,16 +56,16 @@
       <!-- 2. ДОКУМЕНТЫ (Служебные записки + Протоколы) -->
       <section id="tab-docs" class="tab-pane">
         <div class="segmented-control" id="docsModeSwitch">
-          <button class="seg-btn active" data-doc-panel="memo">📝 Служебная записка</button>
-          <button class="seg-btn protocol-only hidden" data-doc-panel="protocol">📑 Протокол собрания</button>
+          <button class="seg-btn active" data-doc-panel="memo">Служебная записка</button>
+          <button class="seg-btn protocol-only hidden" data-doc-panel="protocol">Протокол собрания</button>
         </div>
 
         <!-- Подпанель: Служебная записка -->
         <div id="doc-panel-memo" class="doc-panel active">
           <div class="card">
             <div class="sub-tabs" id="memoTypeSwitch">
-              <button class="sub-tab active" data-memo-type="room">🏫 Бронь кабинета</button>
-              <button class="sub-tab" data-memo-type="empty">📄 Пустой шаблон</button>
+              <button class="sub-tab active" data-memo-type="room">Бронь кабинета</button>
+              <button class="sub-tab" data-memo-type="empty">Пустой шаблон</button>
             </div>
 
             <!-- Форма: Бронь кабинета -->
@@ -107,8 +112,8 @@
               </div>
 
               <div class="btn-row-2">
-                <button type="button" id="previewRoomMemoBtn" class="btn btn-secondary">👁️ Предпросмотр</button>
-                <button type="submit" id="submitRoomMemoBtn" class="btn btn-primary">📄 Сформировать</button>
+                <button type="button" id="previewRoomMemoBtn" class="btn btn-secondary">Предпросмотр</button>
+                <button type="submit" id="submitRoomMemoBtn" class="btn btn-primary">Сформировать</button>
               </div>
             </form>
 
@@ -130,8 +135,8 @@
               </div>
 
               <div class="btn-row-2">
-                <button type="button" id="previewEmptyMemoBtn" class="btn btn-secondary">👁️ Предпросмотр</button>
-                <button type="submit" id="submitEmptyMemoBtn" class="btn btn-primary">📄 Сформировать</button>
+                <button type="button" id="previewEmptyMemoBtn" class="btn btn-secondary">Предпросмотр</button>
+                <button type="submit" id="submitEmptyMemoBtn" class="btn btn-primary">Сформировать</button>
               </div>
             </form>
 
@@ -143,11 +148,11 @@
         <div id="doc-panel-protocol" class="doc-panel hidden">
           <div class="card">
             <div class="card-header-row">
-              <h2 class="card-title">📑 Протокол заседания профбюро</h2>
+              <h2 class="card-title">Протокол заседания профбюро</h2>
               <span class="pill-count" id="protoPresentCount">0 чел.</span>
             </div>
 
-            <!-- Общая шапка протокола (номер, дата, присутствующие из нового состава БД) -->
+            <!-- Общая шапка протокола -->
             <div class="form-row-2">
               <div class="form-group">
                 <label class="form-label">Номер протокола</label>
@@ -161,7 +166,7 @@
 
             <div class="form-group">
               <div class="label-row">
-                <label class="form-label">Присутствовали (состав профбюро из БД)</label>
+                <label class="form-label">Присутствовали (состав профбюро)</label>
                 <button type="button" id="protoToggleAllPresentBtn" class="btn-link">Снять всех</button>
               </div>
               <div id="protoAttendeesGrid" class="roles-grid"></div>
@@ -174,13 +179,13 @@
 
             <div class="divider"></div>
 
-            <!-- Выбор способа заполнения: Вручную, ИИ по повестке или ИИ по расшифровке -->
+            <!-- Выбор способа заполнения -->
             <div class="form-group">
               <label class="form-label">Способ заполнения протокола</label>
               <div class="sub-tabs sub-tabs-3" id="protoModeSwitch">
-                <button type="button" class="sub-tab active" data-proto-mode="manual">✏️ Вручную</button>
-                <button type="button" class="sub-tab" data-proto-mode="agenda_ai">🤖 ИИ по повестке</button>
-                <button type="button" class="sub-tab" data-proto-mode="transcript">🎙️ По расшифровке</button>
+                <button type="button" class="sub-tab active" data-proto-mode="manual">Вручную</button>
+                <button type="button" class="sub-tab" data-proto-mode="agenda_ai">ИИ по повестке</button>
+                <button type="button" class="sub-tab" data-proto-mode="transcript">По расшифровке</button>
               </div>
             </div>
 
@@ -188,12 +193,12 @@
             <form id="protoManualForm" class="form-stack">
               <div class="card-header-row">
                 <label class="form-label">Повестка и пункты «Слушали:»</label>
-                <button type="button" id="pullLatestAgendaManualBtn" class="btn btn-sm btn-secondary">📋 Из последнего собрания</button>
+                <button type="button" id="pullLatestAgendaManualBtn" class="btn btn-sm btn-secondary">Из последнего собрания</button>
               </div>
 
               <div id="protoItemsContainer" class="stack-list"></div>
 
-              <button type="button" id="addProtoItemBtn" class="btn btn-secondary btn-block">➕ Добавить пункт повестки</button>
+              <button type="button" id="addProtoItemBtn" class="btn btn-secondary btn-block">+ Добавить пункт повестки</button>
 
               <div class="proto-closing-box">
                 <div class="form-label">Итоговое голосование (закрытие собрания)</div>
@@ -214,26 +219,25 @@
               </div>
 
               <div class="btn-row-2">
-                <button type="button" id="previewProtoManualBtn" class="btn btn-secondary">👁️ Предпросмотр</button>
-                <button type="submit" id="submitProtoManualBtn" class="btn btn-primary">📑 Сформировать</button>
+                <button type="button" id="previewProtoManualBtn" class="btn btn-secondary">Предпросмотр</button>
+                <button type="submit" id="submitProtoManualBtn" class="btn btn-primary">Сформировать</button>
               </div>
             </form>
 
-            <!-- ВАРИАНТ 2: ГЕНЕРАЦИЯ ИИ ПО ПОВЕСТКЕ -->
+            <!-- ВАРИАНТ 2: ИИ ПО ПОВЕСТКЕ (заполняет форму для проверки) -->
             <form id="protoAgendaAiForm" class="form-stack hidden">
               <div class="card-header-row">
                 <label class="form-label">Пункты повестки собрания</label>
-                <button type="button" id="pullLatestAgendaOnlyBtn" class="btn btn-sm btn-secondary">📋 Из последнего собрания</button>
+                <button type="button" id="pullLatestAgendaOnlyBtn" class="btn btn-sm btn-secondary">Из последнего собрания</button>
               </div>
 
               <div id="protoAgendaOnlyList" class="stack-list"></div>
-              <button type="button" id="addAgendaOnlyItemBtn" class="btn btn-secondary btn-block">➕ Добавить пункт повестки</button>
+              <button type="button" id="addAgendaOnlyItemBtn" class="btn btn-secondary btn-block">+ Добавить пункт повестки</button>
 
-              <button type="submit" id="submitProtoAgendaAiBtn" class="btn btn-primary btn-block">🤖 Сгенерировать протокол по повестке</button>
-              <button type="button" id="parseProtoAgendaToFormBtn" class="btn btn-secondary btn-block">✏️ Заполнить форму через ИИ (чтобы проверить)</button>
+              <button type="submit" id="parseProtoAgendaToFormBtn" class="btn btn-primary btn-block">Заполнить форму через ИИ</button>
             </form>
 
-            <!-- ВАРИАНТ 3: ЧЕРЕЗ ИИ ПО РАСШИФРОВКЕ -->
+            <!-- ВАРИАНТ 3: ИИ ПО РАСШИФРОВКЕ (разбирает в форму для проверки) -->
             <form id="protoAiForm" class="form-stack hidden">
               <div class="form-group">
                 <label class="form-label">Аудиозапись (.mp3, .m4a, .ogg, .wav) или файл расшифровки (.txt, .docx)</label>
@@ -242,19 +246,18 @@
 
               <div class="form-group">
                 <label class="form-label">Или вставьте текст расшифровки собрания</label>
-                <textarea id="protoAiTranscript" class="form-input" rows="5" placeholder="Вставьте расшифровку собрания профбюро… ИИ сам разложит всё по пунктам и подставит актуальный состав профбюро."></textarea>
+                <textarea id="protoAiTranscript" class="form-input" rows="5" placeholder="Вставьте расшифровку собрания профбюро… ИИ разложит всё по пунктам и подставит актуальный состав профбюро."></textarea>
               </div>
 
               <div class="card-header-row">
                 <label class="form-label">Повестка (необязательно — ИИ может выделить сам)</label>
-                <button type="button" id="pullLatestAgendaAiBtn" class="btn btn-sm btn-secondary">📋 Из последнего</button>
+                <button type="button" id="pullLatestAgendaAiBtn" class="btn btn-sm btn-secondary">Из последнего</button>
               </div>
 
               <div id="protoTranscriptAgendaList" class="stack-list"></div>
-              <button type="button" id="addTranscriptAgendaItemBtn" class="btn btn-secondary btn-block">➕ Добавить пункт повестки</button>
+              <button type="button" id="addTranscriptAgendaItemBtn" class="btn btn-secondary btn-block">+ Добавить пункт повестки</button>
 
-              <button type="submit" id="submitProtoAiBtn" class="btn btn-primary btn-block">🤖 Сформировать протокол по расшифровке</button>
-              <button type="button" id="parseProtoAiToFormBtn" class="btn btn-secondary btn-block">✏️ Разобрать через ИИ в форму (чтобы проверить)</button>
+              <button type="submit" id="parseProtoAiToFormBtn" class="btn btn-primary btn-block">Разобрать через ИИ в форму</button>
             </form>
 
             <div id="protoResultBox" class="result-box hidden"></div>
@@ -264,10 +267,9 @@
 
       <!-- 3. СОБРАНИЯ И УБОРКА -->
       <section id="tab-events" class="tab-pane">
-        <!-- Блок собраний -->
         <div class="card">
           <div class="card-header-row">
-            <h2 class="card-title">📢 Собрания</h2>
+            <h2 class="card-title">Собрания</h2>
             <button id="openMeetingModalBtn" class="btn btn-sm btn-primary leadership-only hidden">+ Назначить</button>
           </div>
           <div id="meetingsList" class="stack-list">
@@ -275,10 +277,9 @@
           </div>
         </div>
 
-        <!-- Блок графика уборки -->
         <div class="card">
           <div class="card-header-row">
-            <h2 class="card-title">🧹 График уборки</h2>
+            <h2 class="card-title">График уборки</h2>
             <button id="openCleaningModalBtn" class="btn btn-sm btn-primary cleaning-only hidden">+ Дата</button>
           </div>
           <div id="cleaningList" class="stack-list">
@@ -291,7 +292,7 @@
       <section id="tab-team" class="tab-pane">
         <div class="card">
           <div class="card-header-row">
-            <h2 class="card-title">👥 Команда ПРОФ.ИСПО</h2>
+            <h2 class="card-title">Команда ПРОФ.ИСПО</h2>
             <span class="pill-count" id="teamCountBadge">0 / 11</span>
           </div>
           <div id="teamList" class="stack-list">
@@ -302,39 +303,35 @@
 
       <!-- 5. ПРОФИЛЬ И НАСТРОЙКИ -->
       <section id="tab-info" class="tab-pane">
-        <!-- Профиль -->
         <div class="card">
           <div class="card-header-row">
-            <h2 class="card-title">👤 Мой профиль</h2>
-            <button id="editProfileBtn" class="btn btn-sm btn-secondary">✏️ Изменить</button>
+            <h2 class="card-title">Мой профиль</h2>
+            <button id="editProfileBtn" class="btn btn-sm btn-secondary">Изменить</button>
           </div>
           <div id="profileDetails" class="info-rows"></div>
         </div>
 
-        <!-- План работы -->
         <div class="card">
-          <h2 class="card-title">📊 План работы профбюро</h2>
+          <h2 class="card-title">План работы профбюро</h2>
           <p class="hint-text">Актуальная Google Таблица с планом работы команды.</p>
-          <button id="openWorkplanBtn" class="btn btn-secondary btn-block">📄 Открыть Google Таблицу</button>
+          <button id="openWorkplanBtn" class="btn btn-secondary btn-block">Открыть Google Таблицу</button>
         </div>
 
-        <!-- Управление группой и темами (Только Председатель) -->
         <div class="card admin-only hidden" id="adminTopicsCard">
-          <h2 class="card-title">📌 Тема в группе (задачи «ВСЕ»)</h2>
+          <h2 class="card-title">Тема в группе (задачи «ВСЕ»)</h2>
           <p class="hint-text" id="boundChatInfo">Привязанная группа: —</p>
           <div id="topicsList" class="stack-list"></div>
           <div class="divider"></div>
-          <button id="addToGroupBtn" class="btn btn-secondary btn-block">➕ Добавить бота в группу</button>
+          <button id="addToGroupBtn" class="btn btn-secondary btn-block">+ Добавить бота в группу</button>
           <p class="hint-text small-top">
-            Чтобы привязать чат или добавить новую ветку форума, отправьте в группе <code>/set_group</code> или в нужном топике <code>/set_topic Название</code>.
+            Чтобы привязать чат или добавить ветку форума, отправьте в группе <code>/set_group</code> или в нужном топике <code>/set_topic Название</code>.
           </p>
         </div>
 
-        <!-- Справка -->
         <div class="card">
-          <h2 class="card-title">❓ Справка</h2>
+          <h2 class="card-title">Справка</h2>
           <ul class="help-list">
-            <li>Все задачи, документы, собрания и график уборки доступны здесь, в Mini App.</li>
+            <li>Все задачи, документы, собрания и график уборки доступны в мини-приложении.</li>
             <li>Бот автоматически присылает напоминания о дедлайнах за <b>5, 3 и 1 день</b>, а также при просрочке.</li>
             <li>В рабочем чате работает команда <code>/all [текст]</code> для отметки всей команды (Председатель и 1-й зам).</li>
           </ul>
@@ -342,26 +339,47 @@
       </section>
     </main>
 
-    <!-- Нижняя навигация -->
+    <!-- Нижняя навигация (чистые SVG иконки без эмодзи) -->
     <nav class="bottom-nav">
       <button class="nav-item active" data-tab="tab-tasks">
-        <span class="nav-icon">📋</span>
+        <svg class="nav-svg" viewBox="0 0 24 24">
+          <path d="M9 11l3 3L22 4"/>
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+        </svg>
         <span class="nav-label">Задачи</span>
       </button>
       <button class="nav-item" data-tab="tab-docs">
-        <span class="nav-icon">📝</span>
+        <svg class="nav-svg" viewBox="0 0 24 24">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="8" y1="13" x2="16" y2="13"/>
+          <line x1="8" y1="17" x2="13" y2="17"/>
+        </svg>
         <span class="nav-label">Документы</span>
       </button>
       <button class="nav-item" data-tab="tab-events">
-        <span class="nav-icon">📢</span>
+        <svg class="nav-svg" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="18" rx="2"/>
+          <line x1="16" y1="2" x2="16" y2="6"/>
+          <line x1="8" y1="2" x2="8" y2="6"/>
+          <line x1="3" y1="10" x2="21" y2="10"/>
+        </svg>
         <span class="nav-label">События</span>
       </button>
       <button class="nav-item" data-tab="tab-team">
-        <span class="nav-icon">👥</span>
+        <svg class="nav-svg" viewBox="0 0 24 24">
+          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+          <circle cx="9" cy="7" r="4"/>
+          <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+          <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+        </svg>
         <span class="nav-label">Команда</span>
       </button>
       <button class="nav-item" data-tab="tab-info">
-        <span class="nav-icon">⚙️</span>
+        <svg class="nav-svg" viewBox="0 0 24 24">
+          <circle cx="12" cy="8" r="4"/>
+          <path d="M20 21a8 8 0 0 0-16 0"/>
+        </svg>
         <span class="nav-label">Профиль</span>
       </button>
     </nav>
@@ -370,7 +388,7 @@
     <div id="profileModal" class="modal-overlay">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title" id="profileModalTitle">👋 Регистрация</h2>
+          <h2 class="modal-title" id="profileModalTitle">Регистрация</h2>
           <button class="modal-close hidden" id="closeProfileModalBtn">✕</button>
         </div>
         <p class="modal-subtitle" id="profileModalSub">Заполните данные для работы в ПРОФ.ИСПО:</p>
@@ -411,11 +429,11 @@
       </div>
     </div>
 
-    <!-- MODAL: Новая задача (Председатель) -->
+    <!-- MODAL: Новая задача -->
     <div id="createTaskModal" class="modal-overlay">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title">➕ Новая задача</h2>
+          <h2 class="modal-title">Новая задача</h2>
           <button class="modal-close" data-close-modal="createTaskModal">✕</button>
         </div>
         <form id="createTaskForm" class="form-stack">
@@ -426,7 +444,7 @@
           <div class="form-group">
             <div class="label-row">
               <label class="form-label">Кому назначить</label>
-              <button type="button" id="toggleAllRolesBtn" class="btn-link">⭐ Выбрать ВСЕ</button>
+              <button type="button" id="toggleAllRolesBtn" class="btn-link">Выбрать ВСЕ</button>
             </div>
             <div id="rolesGrid" class="roles-grid"></div>
           </div>
@@ -434,7 +452,7 @@
             <label class="form-label">Дедлайн</label>
             <input type="datetime-local" id="taskDeadlineInput" class="form-input" required>
           </div>
-          <button type="submit" id="submitTaskBtn" class="btn btn-primary btn-block">🚀 Опубликовать задачу</button>
+          <button type="submit" id="submitTaskBtn" class="btn btn-primary btn-block">Опубликовать задачу</button>
         </form>
       </div>
     </div>
@@ -443,7 +461,7 @@
     <div id="extendModal" class="modal-overlay">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title">⏳ Продлить дедлайн</h2>
+          <h2 class="modal-title">Продлить дедлайн</h2>
           <button class="modal-close" data-close-modal="extendModal">✕</button>
         </div>
         <p class="modal-subtitle" id="extendTaskTitle"></p>
@@ -457,11 +475,11 @@
       </div>
     </div>
 
-    <!-- MODAL: Назначить собрание (Председатель и 1-й зам) -->
+    <!-- MODAL: Назначить собрание -->
     <div id="meetingModal" class="modal-overlay">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title">📢 Назначить собрание</h2>
+          <h2 class="modal-title">Назначить собрание</h2>
           <button class="modal-close" data-close-modal="meetingModal">✕</button>
         </div>
         <form id="meetingForm" class="form-stack">
@@ -477,7 +495,7 @@
             <label class="form-label">Повестка дня (каждый пункт с новой строки)</label>
             <textarea id="meetingAgendaInput" class="form-input" rows="4" placeholder="1. Подготовка к мероприятию&#10;2. План на неделю&#10;3. Разное" required></textarea>
           </div>
-          <button type="submit" id="submitMeetingBtn" class="btn btn-primary btn-block">📢 Опубликовать собрание</button>
+          <button type="submit" id="submitMeetingBtn" class="btn btn-primary btn-block">Опубликовать собрание</button>
         </form>
       </div>
     </div>
@@ -486,7 +504,7 @@
     <div id="cleaningModal" class="modal-overlay">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title">🧹 Новая дата уборки</h2>
+          <h2 class="modal-title">Новая дата уборки</h2>
           <button class="modal-close" data-close-modal="cleaningModal">✕</button>
         </div>
         <form id="cleaningForm" class="form-stack">
@@ -507,7 +525,7 @@
     <div id="docPreviewModal" class="modal-overlay">
       <div class="modal-sheet modal-sheet-tall">
         <div class="modal-header">
-          <h2 class="modal-title" id="docPreviewTitle">👁️ Предпросмотр документа</h2>
+          <h2 class="modal-title" id="docPreviewTitle">Предпросмотр документа</h2>
           <button class="modal-close" data-close-modal="docPreviewModal">✕</button>
         </div>
         <div id="docPreviewPaper" class="doc-paper"></div>
@@ -519,6 +537,6 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script src="./app.js?v=7"></script>
+  <script src="./app.js?v=8"></script>
 </body>
 </html>

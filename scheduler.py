@@ -100,21 +100,21 @@ def check_deadlines(bot):
                 
                 # Исполнителям
                 msg_assignees = (
-                    f"🚨 <b>ВНИМАНИЕ! ДЕДЛАЙН ЗАДАЧИ ПРОПУЩЕН!</b>\n\n"
-                    f"📌 <b>Задача #{task_id}:</b> {title}\n"
-                    f"⏰ <b>Дедлайн истек:</b> {deadline_str}\n"
-                    f"👤 <b>Поставил:</b> {task['creator_name']}\n\n"
-                    f"⚠️ <i>Информация о пропуске дедлайна передана Председателю.</i>"
+                    f"🟩 <b>ВНИМАНИЕ: ДЕДЛАЙН ЗАДАЧИ ПРОПУЩЕН</b>\n\n"
+                    f"🟢 <b>Задача #{task_id}:</b> {title}\n"
+                    f"🟢 <b>Дедлайн истек:</b> {deadline_str}\n"
+                    f"🟢 <b>Поставил:</b> {task['creator_name']}\n\n"
+                    f"<i>Информация о пропуске дедлайна передана Председателю.</i>"
                 )
                 send_notification(bot, target, msg_assignees)
 
                 # Председателю
                 msg_chairman = (
-                    f"🚨 <b>ОПОВЕЩЕНИЕ О ПРОСРОЧКЕ ЗАДАЧИ!</b>\n\n"
-                    f"📌 <b>Задача #{task_id}:</b> {title}\n"
-                    f"👥 <b>Ответственные:</b> {target_display}\n"
-                    f"⏰ <b>Дедлайн был:</b> {deadline_str}\n"
-                    f"👤 <b>Создал задачу:</b> {task['creator_name']}\n\n"
+                    f"🟩 <b>ОПОВЕЩЕНИЕ О ПРОСРОЧКЕ ЗАДАЧИ</b>\n\n"
+                    f"🟢 <b>Задача #{task_id}:</b> {title}\n"
+                    f"🟢 <b>Ответственные:</b> {target_display}\n"
+                    f"🟢 <b>Дедлайн был:</b> {deadline_str}\n"
+                    f"🟢 <b>Создал задачу:</b> {task['creator_name']}\n\n"
                     f"Вы можете проверить статус или продлить дедлайн в мини-приложении."
                 )
                 notify_chairmen(bot, msg_chairman)
@@ -130,11 +130,11 @@ def check_deadlines(bot):
             continue
 
         reminder_text = (
-            f"⚠️ <b>НАПОМИНАНИЕ</b>\n\n"
-            f"📌 <b>Задача #{task_id}:</b> {title}\n"
-            f"⏰ <b>Дедлайн:</b> {deadline_str}\n"
-            f"👥 <b>Назначено:</b> {target_display}\n"
-            f"👤 <b>Поставил:</b> {task['creator_name']}"
+            f"🟩 <b>НАПОМИНАНИЕ</b>\n\n"
+            f"🟢 <b>Задача #{task_id}:</b> {title}\n"
+            f"🟢 <b>Дедлайн:</b> {deadline_str}\n"
+            f"🟢 <b>Назначено:</b> {target_display}\n"
+            f"🟢 <b>Поставил:</b> {task['creator_name']}"
         )
 
         # 2. Напоминание за 1 день

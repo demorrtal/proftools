@@ -477,11 +477,11 @@ def create_task(data: CreateTaskRequest, tg_user: dict = Depends(get_tg_user)):
     target_display = "ВСЕ" if is_all else ", ".join(roles_val)
 
     notify_msg = (
-        f"🆕 <b>НОВАЯ ЗАДАЧА</b>\n\n"
-        f"📝 {title}\n\n"
-        f"👥 <b>Кому:</b> {target_display}\n"
-        f"⏰ <b>Дедлайн:</b> {deadline_display}\n"
-        f"👤 <b>Поставил:</b> {creator_name} ({creator_role})"
+        f"🟩 <b>НОВАЯ ЗАДАЧА</b>\n\n"
+        f"{title}\n\n"
+        f"🟢 <b>Кому:</b> {target_display}\n"
+        f"🟢 <b>Дедлайн:</b> {deadline_display}\n"
+        f"🟢 <b>Поставил:</b> {creator_name} ({creator_role})"
     )
     send_notification(bot, roles_val, notify_msg)
 
@@ -497,9 +497,9 @@ def complete_task(task_id: int, tg_user: dict = Depends(get_tg_user)):
 
     db.complete_task(task_id)
     done_msg = (
-        f"✅ <b>ЗАДАЧА ВЫПОЛНЕНА!</b>\n\n"
-        f"📝 {task['title']}\n\n"
-        f"🎉 Председатель отметил задачу как успешно закрытую."
+        f"🟩 <b>ЗАДАЧА ВЫПОЛНЕНА</b>\n\n"
+        f"🟢 {task['title']}\n\n"
+        f"Председатель отметил задачу как успешно закрытую."
     )
     send_notification(bot, task["target_roles"], done_msg)
     return {"ok": True}
@@ -534,10 +534,10 @@ def extend_task(task_id: int, data: ExtendDeadlineRequest, tg_user: dict = Depen
     db.extend_task_deadline(task_id, new_deadline_iso, reset_flags)
 
     extend_msg = (
-        f"⏳ <b>ПРОДЛЕНИЕ ДЕДЛАЙНА ПО ЗАДАЧЕ #{task_id}</b>\n\n"
-        f"📝 <b>Задача:</b> {task['title']}\n"
-        f"⏰ <b>Новый дедлайн:</b> {new_deadline_display}\n"
-        f"👤 <b>Продлил:</b> {admin['first_name']} {admin['last_name']} ({admin['role']})"
+        f"🟩 <b>ПРОДЛЕНИЕ ДЕДЛАЙНА ПО ЗАДАЧЕ #{task_id}</b>\n\n"
+        f"🟢 <b>Задача:</b> {task['title']}\n"
+        f"🟢 <b>Новый дедлайн:</b> {new_deadline_display}\n"
+        f"🟢 <b>Продлил:</b> {admin['first_name']} {admin['last_name']} ({admin['role']})"
     )
     send_notification(bot, task["target_roles"], extend_msg)
     return {"ok": True, "formatted_deadline": new_deadline_display}
@@ -585,12 +585,12 @@ def create_meeting(data: CreateMeetingRequest, tg_user: dict = Depends(get_tg_us
     )
 
     meeting_msg = (
-        "<b>ОБЩЕЕ СОБРАНИЕ КОМАНДЫ</b>\n\n"
-        f"— <b>Время:</b> {meeting_time}\n"
-        f"— <b>Место:</b> {meeting_place}\n\n"
+        "🟩 <b>ОБЩЕЕ СОБРАНИЕ КОМАНДЫ</b>\n\n"
+        f"🟢 <b>Время:</b> {meeting_time}\n"
+        f"🟢 <b>Место:</b> {meeting_place}\n\n"
         "<b>Повестка дня:</b>\n"
         f"{agenda_list}\n\n"
-        f"— <b>Организатор:</b> {creator_name} ({creator_role})"
+        f"🟢 <b>Организатор:</b> {creator_name} ({creator_role})"
     )
     send_notification(bot, "ALL", meeting_msg)
 
@@ -636,18 +636,18 @@ def create_empty_memo(data: EmptyMemoRequest, tg_user: dict = Depends(get_tg_use
     num_part = f" №{result['memo_number']}" if result["memo_number"] is not None else ""
     if result["google_synced"] and result["file_url"]:
         sync_info = (
-            f"📊 <b>Записано в Google Таблицу</b> (номер: <code>{result['memo_number']}</code>)\n"
-            f"🔗 <b>Google Диск:</b> {result['file_url']}"
+            f"🟢 <b>Записано в Google Таблицу</b> (номер: <code>{result['memo_number']}</code>)\n"
+            f"🟢 <b>Google Диск:</b> {result['file_url']}"
         )
     else:
         err_note = result.get("google_error") or "Google Apps Script не подключён"
-        sync_info = f"⚠️ <i>Документ создан локально, но не синхронизирован с Google ({err_note}).</i>"
+        sync_info = f"<i>Документ создан локально, но не синхронизирован с Google ({err_note}).</i>"
 
-    target_date_line = f"🗓 <b>На дату:</b> {target_date}\n" if target_date else ""
+    target_date_line = f"🟢 <b>На дату:</b> {target_date}\n" if target_date else ""
     caption = (
-        f"✅ <b>Служебная записка{num_part} готова!</b>\n\n"
-        f"📌 <b>На что:</b> {purpose}\n"
-        f"📅 <b>От даты:</b> {result['date_str']}\n"
+        f"🟩 <b>Служебная записка{num_part} готова</b>\n\n"
+        f"🟢 <b>На что:</b> {purpose}\n"
+        f"🟢 <b>От даты:</b> {result['date_str']}\n"
         f"{target_date_line}"
         f"{sync_info}"
     )
@@ -663,10 +663,10 @@ def create_empty_memo(data: EmptyMemoRequest, tg_user: dict = Depends(get_tg_use
 
     creator_full = f"{user['first_name']} {user['last_name']}".strip()
     notify_caption = (
-        f"📄 <b>Создана новая служебная записка{num_part}</b>\n\n"
-        f"👤 <b>Автор:</b> {creator_full} ({user['role']})\n"
-        f"📌 <b>На что:</b> {purpose}\n"
-        f"📅 <b>От даты:</b> {result['date_str']}\n"
+        f"🟩 <b>Создана новая служебная записка{num_part}</b>\n\n"
+        f"🟢 <b>Автор:</b> {creator_full} ({user['role']})\n"
+        f"🟢 <b>На что:</b> {purpose}\n"
+        f"🟢 <b>От даты:</b> {result['date_str']}\n"
         f"{target_date_line}"
         f"{sync_info}"
     )
@@ -744,20 +744,20 @@ def create_room_memo(data: RoomMemoRequest, tg_user: dict = Depends(get_tg_user)
     num_part = f" №{result['memo_number']}" if result["memo_number"] is not None else ""
     if result["google_synced"] and result["file_url"]:
         sync_info = (
-            f"📊 <b>Записано в Google Таблицу</b> (номер: <code>{result['memo_number']}</code>)\n"
-            f"🔗 <b>Google Диск:</b> {result['file_url']}"
+            f"🟢 <b>Записано в Google Таблицу</b> (номер: <code>{result['memo_number']}</code>)\n"
+            f"🟢 <b>Google Диск:</b> {result['file_url']}"
         )
     else:
         err_note = result.get("google_error") or "Google Apps Script не подключён"
-        sync_info = f"⚠️ <i>Документ создан локально, но не синхронизирован с Google ({err_note}).</i>"
+        sync_info = f"<i>Документ создан локально, но не синхронизирован с Google ({err_note}).</i>"
 
     formatted_time = memos.format_time_range(time_range)
     caption = (
-        f"✅ <b>Служебная записка{num_part} (бронь кабинета) готова!</b>\n\n"
-        f"📌 <b>Название (в таблице):</b> {title}\n"
-        f"🏫 <b>Кабинет:</b> {room} ({address})\n"
-        f"📅 <b>От даты:</b> {result['date_str']}\n"
-        f"🗓 <b>На дату:</b> {target_date} ({formatted_time})\n"
+        f"🟩 <b>Служебная записка{num_part} (бронь кабинета) готова</b>\n\n"
+        f"🟢 <b>Название (в таблице):</b> {title}\n"
+        f"🟢 <b>Кабинет:</b> {room} ({address})\n"
+        f"🟢 <b>От даты:</b> {result['date_str']}\n"
+        f"🟢 <b>На дату:</b> {target_date} ({formatted_time})\n"
         f"{sync_info}"
     )
 
@@ -771,12 +771,12 @@ def create_room_memo(data: RoomMemoRequest, tg_user: dict = Depends(get_tg_user)
         logger.warning(f"Не удалось отправить служебку автору {uid} в ЛС: {e}")
 
     notify_caption = (
-        f"📄 <b>Создана новая служебная записка{num_part} (бронь кабинета)</b>\n\n"
-        f"👤 <b>Автор:</b> {fio_full} ({user['role']})\n"
-        f"📌 <b>Название (в таблице):</b> {title}\n"
-        f"🏫 <b>Кабинет:</b> {room} ({address})\n"
-        f"📅 <b>От даты:</b> {result['date_str']}\n"
-        f"🗓 <b>На дату:</b> {target_date} ({formatted_time})\n"
+        f"🟩 <b>Создана новая служебная записка{num_part} (бронь кабинета)</b>\n\n"
+        f"🟢 <b>Автор:</b> {fio_full} ({user['role']})\n"
+        f"🟢 <b>Название (в таблице):</b> {title}\n"
+        f"🟢 <b>Кабинет:</b> {room} ({address})\n"
+        f"🟢 <b>От даты:</b> {result['date_str']}\n"
+        f"🟢 <b>На дату:</b> {target_date} ({formatted_time})\n"
         f"{sync_info}"
     )
     notify_memo_recipients(uid, user["role"], result["filename"], result["doc_bytes"], notify_caption)
@@ -830,7 +830,7 @@ def _extract_transcript_from_upload(file_name: str, content_type: str, raw_bytes
                     f"Расшифровка_{datetime.now().strftime('%d.%m.%Y')}.txt",
                     io.BytesIO(transcript.encode("utf-8")),
                 ),
-                caption="📝 <b>Расшифровка аудио готова!</b>",
+                caption="🟩 <b>Расшифровка аудио готова</b>",
             )
         except Exception:
             pass
@@ -852,13 +852,13 @@ def _extract_transcript_from_upload(file_name: str, content_type: str, raw_bytes
 
 def _deliver_protocol_result(uid: int, result: dict, mode_label: str, preview_payload: dict | None = None) -> dict:
     if result["file_url"]:
-        drive_info = f"🔗 <b>Google Диск:</b> {result['file_url']}"
+        drive_info = f"🟢 <b>Google Диск:</b> {result['file_url']}"
     else:
-        drive_info = f"⚠️ <i>Не удалось загрузить на Google Диск ({result.get('drive_error') or 'не настроен скрипт'}).</i>"
+        drive_info = f"<i>Не удалось загрузить на Google Диск ({result.get('drive_error') or 'не настроен скрипт'}).</i>"
 
     caption = (
-        f"✅ <b>Протокол заседания профбюро ПРОФ.ИСПО готов!</b>\n\n"
-        f"⚙️ <b>Способ:</b> {mode_label}\n"
+        f"🟩 <b>Протокол заседания профбюро ПРОФ.ИСПО готов</b>\n\n"
+        f"🟢 <b>Способ:</b> {mode_label}\n"
         f"{drive_info}"
     )
 
@@ -1218,7 +1218,7 @@ def remove_member(data: RemoveMemberRequest, tg_user: dict = Depends(get_tg_user
     try:
         bot.send_message(
             data.target_user_id,
-            f"⚠️ <b>Внимание!</b>\n\n"
+            f"🟩 <b>Уведомление</b>\n\n"
             f"Председатель снял вас с должности <b>{target['role']}</b>.\n"
             f"Ваш профиль был сброшен. Чтобы зарегистрироваться заново, откройте Mini App через /start.",
         )

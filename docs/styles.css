@@ -844,6 +844,16 @@ code {
 }
 
 .agenda-mini-row {
+  background: var(--bg-sec);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agenda-mini-top {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -857,7 +867,7 @@ code {
   text-align: center;
 }
 
-.agenda-mini-row .form-input {
+.agenda-mini-top .form-input {
   flex: 1;
 }
 

@@ -22,7 +22,7 @@
     protoMembers: [],
     protoPresentIds: [],
     protoItems: [],
-    agendaOnlyItems: [""],
+    agendaOnlyItems: [{ title: "", speaker: "" }],
     transcriptAgendaItems: [],
     lastProtoPreview: null,
     lastMemoPreview: null,
@@ -510,17 +510,50 @@
       container.innerHTML = `<div class="hint-text">Пункты не добавлены — ИИ выделит повестку из расшифровки сам.</div>`;
       return;
     }
+    const speakerOptions = state.protoMembers
+      .map((m) => `<option value="${esc(m.last_first)}">${esc(m.last_first)} (${esc(m.role)})</option>`)
+      .join("");
+
     container.innerHTML = itemsArr
       .map(
-        (val, idx) => `
+        (item, idx) => `
         <div class="agenda-mini-row" data-slist="${listKey}" data-sidx="${idx}">
-          <span class="agenda-mini-num">${idx + 1}.</span>
-          <input type="text" class="form-input" data-sinput="${listKey}" value="${esc(val)}" placeholder="Пункт повестки…">
-          <button type="button" class="btn btn-sm btn-danger" data-sdel="${listKey}" data-sidx="${idx}">✕</button>
+          <div class="agenda-mini-top">
+            <span class="agenda-mini-num">${idx + 1}.</span>
+            <input type="text" class="form-input" data-sinput="${listKey}" value="${esc(item.title || "")}" placeholder="Пункт повестки…">
+            <button type="button" class="btn btn-sm btn-danger" data-sdel="${listKey}" data-sidx="${idx}">✕</button>
+          </div>
+          <select class="form-input" data-sspeaker="${listKey}">
+            <option value="">— Выступающий (авто по должности / ИИ) —</option>
+            ${speakerOptions}
+          </select>
         </div>
       `
       )
       .join("");
+
+    itemsArr.forEach((item, idx) => {
+      const sel = container.querySelector(`[data-slist="${listKey}"][data-sidx="${idx}"] select[data-sspeaker="${listKey}"]`);
+      if (sel && item.speaker) {
+        sel.value = item.speaker;
+      }
+    });
+  }
+
+  function formatSimpleAgendaForAi(itemsArr) {
+    const valid = itemsArr.filter((it) => (it.title || "").trim().length > 0);
+    return valid
+      .map((it, i) => {
+        const title = it.title.trim();
+        const sp = (it.speaker || "").trim();
+        if (sp) {
+          const member = state.protoMembers.find((m) => m.last_first === sp);
+          const rolePart = member ? ` (${member.role})` : "";
+          return `${i + 1}. ${title} [Выступающий: ${sp}${rolePart}]`;
+        }
+        return `${i + 1}. ${title}`;
+      })
+      .join("\n");
   }
 
   // --- Document Preview Renderers ---
@@ -1238,7 +1271,7 @@
       $(addBtnId).addEventListener("click", () => {
         haptic("light");
         const arr = getArr();
-        arr.push("");
+        arr.push({ title: "", speaker: "" });
         setArr(arr);
         renderSimpleAgendaList(containerId, arr, listKey);
       });
@@ -1248,7 +1281,19 @@
         if (!row) return;
         const idx = Number(row.dataset.sidx);
         const arr = getArr();
-        arr[idx] = e.target.value;
+        if (e.target.matches(`[data-sinput="${listKey}"]`)) {
+          arr[idx].title = e.target.value;
+        }
+      });
+
+      $(containerId).addEventListener("change", (e) => {
+        const row = e.target.closest(`[data-slist="${listKey}"]`);
+        if (!row) return;
+        const idx = Number(row.dataset.sidx);
+        const arr = getArr();
+        if (e.target.matches(`[data-sspeaker="${listKey}"]`)) {
+          arr[idx].speaker = e.target.value;
+        }
       });
 
       $(containerId).addEventListener("click", (e) => {
@@ -1257,7 +1302,7 @@
         const idx = Number(del.dataset.sidx);
         const arr = getArr();
         arr.splice(idx, 1);
-        if (minOne && !arr.length) arr.push("");
+        if (minOne && !arr.length) arr.push({ title: "", speaker: "" });
         setArr(arr);
         renderSimpleAgendaList(containerId, arr, listKey);
       });
@@ -1276,9 +1321,10 @@
           showToast("Повестка пуста", "error");
           return;
         }
-        setArr(lines);
-        renderSimpleAgendaList(containerId, lines, listKey);
-        showToast(`Подтянуто пунктов: ${lines.length}`, "success");
+        const mapped = lines.map((title) => ({ title, speaker: "" }));
+        setArr(mapped);
+        renderSimpleAgendaList(containerId, mapped, listKey);
+        showToast(`Подтянуто пунктов: ${mapped.length}`, "success");
       });
     }
 
@@ -1303,12 +1349,11 @@
     );
 
     async function runAgendaAi(action) {
-      const cleaned = state.agendaOnlyItems.map((s) => s.trim()).filter(Boolean);
-      if (!cleaned.length) {
+      const agendaVal = formatSimpleAgendaForAi(state.agendaOnlyItems);
+      if (!agendaVal) {
         showToast("Добавьте хотя бы один пункт повестки", "error");
         return;
       }
-      const agendaVal = cleaned.map((line, i) => `${i + 1}. ${line}`).join("\n");
       const btnGen = $("submitProtoAgendaAiBtn");
       const btnParse = $("parseProtoAgendaToFormBtn");
       btnGen.disabled = true;
@@ -1432,8 +1477,7 @@
       }
 
       try {
-        const hintLines = state.transcriptAgendaItems.map((s) => s.trim()).filter(Boolean);
-        const hintStr = hintLines.map((line, i) => `${i + 1}. ${line}`).join("\n");
+        const hintStr = formatSimpleAgendaForAi(state.transcriptAgendaItems);
 
         const fd = new FormData();
         fd.append("action", action);

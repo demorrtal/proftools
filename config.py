@@ -7,6 +7,9 @@ load_dotenv()
 # Токен бота из Telegram @BotFather
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 
+# Версия фронтенда (сбрасывает кэш Telegram WebView при обновлениях)
+WEBAPP_VERSION = os.getenv("WEBAPP_VERSION", "7").strip()
+
 # URL веб-приложения (например, GitHub Pages: https://demorrtal.github.io/proftools/)
 WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip()
 
@@ -96,4 +99,6 @@ def build_effective_webapp_url(webapp_url: str | None = None, api_public_url: st
         return base
     query_pairs = dict(parse_qsl(parsed_base.query))
     query_pairs["api"] = api
+    if WEBAPP_VERSION:
+        query_pairs["v"] = WEBAPP_VERSION
     return urlunparse(parsed_base._replace(query=urlencode(query_pairs)))

@@ -107,20 +107,33 @@ def get_user(user_id: int):
         row = cursor.fetchone()
         return dict(row) if row else None
 
-def save_user(user_id: int, first_name: str, last_name: str, group_number: str, username: str | None, role: str):
+def save_user(user_id: int, first_name: str, last_name: str, group_number: str, username: str | None, role: str, patronymic: str | None = None):
     now = datetime.now().isoformat()
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
-            INSERT INTO users (user_id, first_name, last_name, group_number, username, role, registered_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id) DO UPDATE SET
-                first_name=excluded.first_name,
-                last_name=excluded.last_name,
-                group_number=excluded.group_number,
-                username=excluded.username,
-                role=excluded.role
-        """, (user_id, first_name, last_name, group_number, username, role, now))
+        if patronymic is not None:
+            cursor.execute("""
+                INSERT INTO users (user_id, first_name, last_name, patronymic, group_number, username, role, registered_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    first_name=excluded.first_name,
+                    last_name=excluded.last_name,
+                    patronymic=excluded.patronymic,
+                    group_number=excluded.group_number,
+                    username=excluded.username,
+                    role=excluded.role
+            """, (user_id, first_name, last_name, patronymic.strip(), group_number, username, role, now))
+        else:
+            cursor.execute("""
+                INSERT INTO users (user_id, first_name, last_name, group_number, username, role, registered_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    first_name=excluded.first_name,
+                    last_name=excluded.last_name,
+                    group_number=excluded.group_number,
+                    username=excluded.username,
+                    role=excluded.role
+            """, (user_id, first_name, last_name, group_number, username, role, now))
         conn.commit()
 
 def get_taken_roles(exclude_user_id: int | None = None) -> set[str]:
@@ -391,3 +404,12 @@ def get_latest_meeting():
         cursor.execute("SELECT * FROM meetings ORDER BY id DESC LIMIT 1")
         row = cursor.fetchone()
         return dict(row) if row else None
+
+
+def get_recent_meetings(limit: int = 10):
+    """Получить последние назначенные собрания"""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM meetings ORDER BY id DESC LIMIT ?", (limit,))
+        rows = cursor.fetchall()
+        return [dict(row) for row in rows]

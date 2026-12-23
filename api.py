@@ -1,0 +1,1021 @@
+import hashlib
+import hmac
+import io
+import json
+import logging
+import os
+import secrets
+import time
+from datetime import datetime, timedelta
+from urllib.parse import parse_qsl, quote
+
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from config import (
+    ADMIN_ROLES,
+    BOT_TOKEN,
+    CLEANING_ROLES,
+    GENERAL_CHAT_ID,
+    LEADERSHIP_ROLES,
+    PROTOCOL_ROLES,
+    ROLES,
+    WORKPLAN_URL,
+)
+import database as db
+import memos
+import protocols
+from bot import bot, format_agenda_list, notify_memo_recipients
+from scheduler import send_notification
+
+logger = logging.getLogger("webapp_api")
+
+app = FastAPI(title="ПРОФ.ИСПО Mini App API", version="2.0.0")
+
+# Разрешаем CORS (в том числе с GitHub Pages https://demorrtal.github.io)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
+)
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DOCS_DIR = os.path.join(BASE_DIR, "docs")
+
+# Кэш имени бота
+_cached_bot_username: str | None = None
+
+# Временный кэш сгенерированных .docx файлов для скачивания из Mini App
+# {token: {"user_id": int, "filename": str, "bytes": bytes, "ts": float}}
+_doc_cache: dict[str, dict] = {}
+DOC_CACHE_TTL_SEC = 1800
+DOC_CACHE_MAX_ITEMS = 30
+
+
+def _get_bot_username() -> str:
+    global _cached_bot_username
+    if _cached_bot_username is None:
+        try:
+            _cached_bot_username = bot.get_me().username or ""
+        except Exception:
+            _cached_bot_username = ""
+    return _cached_bot_username
+
+
+def _store_temp_doc(user_id: int, filename: str, doc_bytes: bytes) -> str:
+    now = time.time()
+    expired = [k for k, v in _doc_cache.items() if now - v["ts"] > DOC_CACHE_TTL_SEC]
+    for k in expired:
+        _doc_cache.pop(k, None)
+    if len(_doc_cache) >= DOC_CACHE_MAX_ITEMS:
+        oldest_key = min(_doc_cache.keys(), key=lambda k: _doc_cache[k]["ts"])
+        _doc_cache.pop(oldest_key, None)
+    token = secrets.token_urlsafe(18)
+    _doc_cache[token] = {
+        "user_id": user_id,
+        "filename": filename,
+        "bytes": doc_bytes,
+        "ts": now,
+    }
+    return token
+
+
+# ==========================================
+# АУТЕНТИФИКАЦИЯ TELEGRAM WEBAPP (initData)
+# ==========================================
+
+def validate_telegram_init_data(init_data: str) -> dict:
+    """Проверяет криптографическую подпись Telegram WebApp initData (HMAC-SHA256)."""
+    if not init_data:
+        raise HTTPException(
+            status_code=401,
+            detail="Откройте приложение через Telegram-бота (отсутствует initData).",
+        )
+    if not BOT_TOKEN:
+        raise HTTPException(status_code=500, detail="BOT_TOKEN не настроен на сервере.")
+
+    parsed = dict(parse_qsl(init_data, keep_blank_values=True))
+    received_hash = parsed.pop("hash", None)
+    if not received_hash:
+        raise HTTPException(status_code=401, detail="Некорректная подпись Telegram (нет hash).")
+
+    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
+    secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
+    expected_hash = hmac.new(secret_key, data_check_string.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    if not hmac.compare_digest(expected_hash, received_hash):
+        raise HTTPException(status_code=401, detail="Ошибка проверки подписи Telegram initData.")
+
+    # Проверка свежести сессии (до 24 часов)
+    auth_date_str = parsed.get("auth_date", "0")
+    try:
+        auth_date = int(auth_date_str)
+    except ValueError:
+        auth_date = 0
+    if auth_date and (time.time() - auth_date) > 86400:
+        raise HTTPException(status_code=401, detail="Сессия Telegram устарела. Закройте и откройте приложение заново.")
+
+    user_raw = parsed.get("user")
+    if not user_raw:
+        raise HTTPException(status_code=401, detail="В initData отсутствуют данные пользователя Telegram.")
+
+    try:
+        tg_user = json.loads(user_raw)
+    except Exception:
+        raise HTTPException(status_code=401, detail="Не удалось разобрать данные пользователя Telegram.")
+
+    if not tg_user.get("id"):
+        raise HTTPException(status_code=401, detail="Некорректный ID пользователя Telegram.")
+    return tg_user
+
+
+def get_tg_user(
+    x_telegram_init_data: str | None = Header(default=None, alias="X-Telegram-Init-Data"),
+) -> dict:
+    return validate_telegram_init_data(x_telegram_init_data or "")
+
+
+def _require_registered(tg_user: dict) -> dict:
+    user = db.get_user(int(tg_user["id"]))
+    if not user:
+        raise HTTPException(status_code=403, detail="Сначала завершите регистрацию в профиле.")
+    return user
+
+
+def _require_roles(tg_user: dict, allowed_roles: list[str], error_msg: str) -> dict:
+    user = _require_registered(tg_user)
+    if user["role"] not in allowed_roles:
+        raise HTTPException(status_code=403, detail=error_msg)
+    return user
+
+
+def _parse_deadline_any(raw: str) -> datetime:
+    text = (raw or "").strip()
+    if not text:
+        raise ValueError("Пустой дедлайн")
+    # ISO форматы (включая datetime-local: YYYY-MM-DDTHH:MM)
+    try:
+        return datetime.fromisoformat(text.replace("Z", ""))
+    except ValueError:
+        pass
+    for fmt, date_only in [
+        ("%d.%m.%Y %H:%M", False),
+        ("%d.%m.%Y %H.%M", False),
+        ("%d.%m.%Y", True),
+        ("%Y-%m-%d %H:%M", False),
+        ("%Y-%m-%d", True),
+    ]:
+        try:
+            dt = datetime.strptime(text, fmt)
+            if date_only:
+                dt = dt.replace(hour=23, minute=59, second=0)
+            return dt
+        except ValueError:
+            continue
+    raise ValueError("Неверный формат даты и времени")
+
+
+# ==========================================
+# PYDANTIC МОДЕЛИ
+# ==========================================
+
+class RegisterRequest(BaseModel):
+    first_name: str
+    last_name: str
+    patronymic: str = ""
+    group_number: str = ""
+    role: str
+
+
+class CreateTaskRequest(BaseModel):
+    title: str
+    target_roles: list[str] | str
+    deadline: str
+
+
+class ExtendDeadlineRequest(BaseModel):
+    new_deadline: str
+
+
+class CleaningDateRequest(BaseModel):
+    cleaning_date: str
+    comment: str = ""
+
+
+class RemoveMemberRequest(BaseModel):
+    target_user_id: int
+
+
+class SetActiveTopicRequest(BaseModel):
+    thread_id: str | int | None = None
+
+
+class CreateMeetingRequest(BaseModel):
+    meeting_time: str
+    meeting_place: str
+    agenda: str
+
+
+class EmptyMemoRequest(BaseModel):
+    purpose: str
+    target_date: str = ""
+    body_text: str
+
+
+class RoomMemoRequest(BaseModel):
+    title: str
+    fio_full: str = ""
+    patronymic: str = ""
+    room: str
+    address: str
+    target_date: str
+    time_range: str
+    purpose: str
+
+
+# ==========================================
+# HEALTH & ПРОФИЛЬ
+# ==========================================
+
+@app.get("/api/health")
+def health_check():
+    return {"ok": True, "service": "proftools-miniapp", "time": datetime.now().isoformat()}
+
+
+@app.get("/api/me")
+def get_me(tg_user: dict = Depends(get_tg_user)):
+    uid = int(tg_user["id"])
+    user = db.get_user(uid)
+    taken_roles = list(db.get_taken_roles(exclude_user_id=uid if user else None))
+    bot_username = _get_bot_username()
+
+    if not user:
+        return {
+            "registered": False,
+            "tg_user": {
+                "id": uid,
+                "first_name": tg_user.get("first_name", ""),
+                "last_name": tg_user.get("last_name", ""),
+                "username": tg_user.get("username", ""),
+            },
+            "roles": ROLES,
+            "taken_roles": taken_roles,
+            "permissions": {
+                "is_admin": False,
+                "can_clean": False,
+                "can_lead": False,
+                "can_protocol": False,
+            },
+            "workplan_url": WORKPLAN_URL,
+            "bot_username": bot_username,
+        }
+
+    role = user["role"]
+    return {
+        "registered": True,
+        "user": user,
+        "roles": ROLES,
+        "taken_roles": taken_roles,
+        "permissions": {
+            "is_admin": role in ADMIN_ROLES,
+            "can_clean": role in CLEANING_ROLES,
+            "can_lead": role in LEADERSHIP_ROLES,
+            "can_protocol": role in PROTOCOL_ROLES,
+        },
+        "workplan_url": WORKPLAN_URL,
+        "bot_username": bot_username,
+    }
+
+
+@app.post("/api/register")
+def register_or_update_profile(data: RegisterRequest, tg_user: dict = Depends(get_tg_user)):
+    uid = int(tg_user["id"])
+    first_name = data.first_name.strip()
+    last_name = data.last_name.strip()
+    patronymic = data.patronymic.strip()
+    group_number = data.group_number.strip()
+    role = data.role.strip()
+
+    if len(first_name) < 2 or len(first_name) > 40:
+        raise HTTPException(status_code=400, detail="Имя должно содержать от 2 до 40 символов.")
+    if len(last_name) < 2 or len(last_name) > 40:
+        raise HTTPException(status_code=400, detail="Фамилия должна содержать от 2 до 40 символов.")
+    if len(group_number) < 1 or len(group_number) > 30:
+        raise HTTPException(status_code=400, detail="Укажите номер учебной группы (от 1 до 30 символов).")
+    if role not in ROLES:
+        raise HTTPException(status_code=400, detail="Выбрана некорректная должность.")
+
+    taken = db.get_taken_roles(exclude_user_id=uid)
+    if role in taken:
+        raise HTTPException(status_code=400, detail=f"Должность «{role}» уже занята другим участником.")
+
+    existing = db.get_user(uid)
+    effective_patr = patronymic if patronymic else (existing.get("patronymic") if existing else "")
+
+    db.save_user(
+        user_id=uid,
+        first_name=first_name,
+        last_name=last_name,
+        patronymic=effective_patr,
+        group_number=group_number,
+        username=tg_user.get("username"),
+        role=role,
+    )
+    return {"ok": True, "user": db.get_user(uid)}
+
+
+# ==========================================
+# ЗАДАЧИ
+# ==========================================
+
+@app.get("/api/tasks")
+def get_tasks(
+    filter_type: str = Query("my"),
+    tg_user: dict = Depends(get_tg_user),
+):
+    user = _require_registered(tg_user)
+    is_admin = user["role"] in ADMIN_ROLES
+
+    if filter_type == "completed":
+        if not is_admin:
+            raise HTTPException(status_code=403, detail="Архив выполненных задач доступен только Председателю.")
+        tasks = db.get_completed_tasks(limit=100)
+    elif filter_type == "active":
+        if not is_admin:
+            tasks = db.get_user_tasks(user["role"])
+        else:
+            tasks = db.get_active_tasks()
+    else:
+        tasks = db.get_user_tasks(user["role"])
+
+    now = datetime.now()
+    formatted = []
+    for t in tasks:
+        item = dict(t)
+        try:
+            dl_dt = datetime.fromisoformat(item["deadline"])
+            item["formatted_deadline"] = dl_dt.strftime("%d.%m.%Y в %H:%M")
+            item["deadline_input"] = dl_dt.strftime("%Y-%m-%dT%H:%M")
+            if item.get("status") == "completed":
+                item["badge_type"] = "completed"
+                item["badge_text"] = "Выполнено"
+            elif dl_dt < now:
+                item["badge_type"] = "overdue"
+                item["badge_text"] = "Просрочено"
+            else:
+                diff = dl_dt - now
+                if diff.days == 0:
+                    hours = max(1, diff.seconds // 3600)
+                    item["badge_type"] = "urgent"
+                    item["badge_text"] = f"Осталось {hours} ч"
+                elif diff.days <= 3:
+                    item["badge_type"] = "soon"
+                    item["badge_text"] = f"Осталось {diff.days} д"
+                else:
+                    item["badge_type"] = "active"
+                    item["badge_text"] = f"Осталось {diff.days} д"
+        except Exception:
+            item["formatted_deadline"] = item["deadline"]
+            item["deadline_input"] = ""
+            item["badge_type"] = item.get("status", "active")
+            item["badge_text"] = "В работе"
+
+        target = item["target_roles"]
+        if isinstance(target, list):
+            item["target_roles_display"] = "ВСЕ" if ("ALL" in target) else ", ".join(target)
+        else:
+            item["target_roles_display"] = "ВСЕ" if target == "ALL" else str(target)
+        formatted.append(item)
+
+    return {"tasks": formatted, "is_admin": is_admin}
+
+
+@app.post("/api/tasks")
+def create_task(data: CreateTaskRequest, tg_user: dict = Depends(get_tg_user)):
+    creator = _require_roles(tg_user, ADMIN_ROLES, "Добавлять задачи может только Председатель.")
+
+    title = data.title.strip()
+    if len(title) < 3:
+        raise HTTPException(status_code=400, detail="Описание задачи слишком короткое.")
+
+    roles_val = data.target_roles
+    if isinstance(roles_val, str):
+        roles_val = [roles_val]
+    if not roles_val:
+        raise HTTPException(status_code=400, detail="Выберите хотя бы одну должность или «ВСЕ».")
+
+    try:
+        dt = _parse_deadline_any(data.deadline)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    if dt <= datetime.now():
+        raise HTTPException(status_code=400, detail="Дедлайн не может быть в прошлом.")
+
+    deadline_iso = dt.strftime("%Y-%m-%d %H:%M:%S")
+    deadline_display = dt.strftime("%d.%m.%Y в %H:%M")
+    creator_name = f"{creator['first_name']} {creator['last_name']}"
+    creator_role = creator["role"]
+
+    task_id = db.create_task(
+        title=title,
+        creator_id=int(tg_user["id"]),
+        creator_name=f"{creator_name} ({creator_role})",
+        target_roles=roles_val,
+        deadline_iso=deadline_iso,
+    )
+
+    is_all = "ALL" in roles_val
+    target_display = "ВСЕ" if is_all else ", ".join(roles_val)
+
+    notify_msg = (
+        f"🆕 <b>НОВАЯ ЗАДАЧА</b>\n\n"
+        f"📝 {title}\n\n"
+        f"👥 <b>Кому:</b> {target_display}\n"
+        f"⏰ <b>Дедлайн:</b> {deadline_display}\n"
+        f"👤 <b>Поставил:</b> {creator_name} ({creator_role})"
+    )
+    send_notification(bot, roles_val, notify_msg)
+
+    return {"ok": True, "task_id": task_id}
+
+
+@app.post("/api/tasks/{task_id}/complete")
+def complete_task(task_id: int, tg_user: dict = Depends(get_tg_user)):
+    _require_roles(tg_user, ADMIN_ROLES, "Закрывать задачи может только Председатель.")
+    task = db.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Задача не найдена.")
+
+    db.complete_task(task_id)
+    done_msg = (
+        f"✅ <b>ЗАДАЧА ВЫПОЛНЕНА!</b>\n\n"
+        f"📝 {task['title']}\n\n"
+        f"🎉 Председатель отметил задачу как успешно закрытую."
+    )
+    send_notification(bot, task["target_roles"], done_msg)
+    return {"ok": True}
+
+
+@app.post("/api/tasks/{task_id}/extend")
+def extend_task(task_id: int, data: ExtendDeadlineRequest, tg_user: dict = Depends(get_tg_user)):
+    admin = _require_roles(tg_user, ADMIN_ROLES, "Продлевать дедлайны может только Председатель.")
+    task = db.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Задача не найдена.")
+
+    try:
+        new_dt = _parse_deadline_any(data.new_deadline)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    now = datetime.now()
+    if new_dt <= now:
+        raise HTTPException(status_code=400, detail="Новый дедлайн должен быть в будущем.")
+
+    delta = new_dt - now
+    reset_flags = {
+        "reminded_overdue": 0,
+        "reminded_1d": 1 if delta <= timedelta(days=1) else 0,
+        "reminded_3d": 1 if delta <= timedelta(days=3) else 0,
+        "reminded_5d": 1 if delta <= timedelta(days=5) else 0,
+    }
+    new_deadline_iso = new_dt.strftime("%Y-%m-%d %H:%M:%S")
+    new_deadline_display = new_dt.strftime("%d.%m.%Y в %H:%M")
+
+    db.extend_task_deadline(task_id, new_deadline_iso, reset_flags)
+
+    extend_msg = (
+        f"⏳ <b>ПРОДЛЕНИЕ ДЕДЛАЙНА ПО ЗАДАЧЕ #{task_id}</b>\n\n"
+        f"📝 <b>Задача:</b> {task['title']}\n"
+        f"⏰ <b>Новый дедлайн:</b> {new_deadline_display}\n"
+        f"👤 <b>Продлил:</b> {admin['first_name']} {admin['last_name']} ({admin['role']})"
+    )
+    send_notification(bot, task["target_roles"], extend_msg)
+    return {"ok": True, "formatted_deadline": new_deadline_display}
+
+
+# ==========================================
+# СОБРАНИЯ
+# ==========================================
+
+@app.get("/api/meetings")
+def get_meetings(tg_user: dict = Depends(get_tg_user)):
+    _require_registered(tg_user)
+    meetings = db.get_recent_meetings(limit=10)
+    return {"meetings": meetings, "latest": meetings[0] if meetings else None}
+
+
+@app.post("/api/meetings")
+def create_meeting(data: CreateMeetingRequest, tg_user: dict = Depends(get_tg_user)):
+    creator = _require_roles(
+        tg_user,
+        LEADERSHIP_ROLES,
+        "Назначать собрания могут только Председатель и 1-й заместитель.",
+    )
+    meeting_time = data.meeting_time.strip()
+    meeting_place = data.meeting_place.strip()
+    agenda_raw = data.agenda.strip()
+
+    if len(meeting_time) < 2:
+        raise HTTPException(status_code=400, detail="Укажите время и дату собрания.")
+    if len(meeting_place) < 2:
+        raise HTTPException(status_code=400, detail="Укажите место проведения.")
+    if len(agenda_raw) < 2:
+        raise HTTPException(status_code=400, detail="Укажите повестку дня.")
+
+    agenda_list = format_agenda_list(agenda_raw)
+    creator_name = f"{creator['first_name']} {creator['last_name']}"
+    creator_role = creator["role"]
+
+    meeting_id = db.save_meeting(
+        meeting_time=meeting_time,
+        meeting_place=meeting_place,
+        agenda=agenda_list,
+        creator_id=int(tg_user["id"]),
+        creator_name=f"{creator_name} ({creator_role})",
+    )
+
+    meeting_msg = (
+        "<b>ОБЩЕЕ СОБРАНИЕ КОМАНДЫ</b>\n\n"
+        f"— <b>Время:</b> {meeting_time}\n"
+        f"— <b>Место:</b> {meeting_place}\n\n"
+        "<b>Повестка дня:</b>\n"
+        f"{agenda_list}\n\n"
+        f"— <b>Организатор:</b> {creator_name} ({creator_role})"
+    )
+    send_notification(bot, "ALL", meeting_msg)
+
+    return {
+        "ok": True,
+        "meeting_id": meeting_id,
+        "agenda": agenda_list,
+    }
+
+
+# ==========================================
+# СЛУЖЕБНЫЕ ЗАПИСКИ
+# ==========================================
+
+@app.post("/api/memos/empty")
+def create_empty_memo(data: EmptyMemoRequest, tg_user: dict = Depends(get_tg_user)):
+    user = _require_registered(tg_user)
+    uid = int(tg_user["id"])
+
+    purpose = data.purpose.strip()
+    target_date = data.target_date.strip()
+    body_text = data.body_text.strip()
+
+    if len(purpose) < 2:
+        raise HTTPException(status_code=400, detail="Укажите краткую тему / назначение (от 2 символов).")
+    if len(body_text) < 3:
+        raise HTTPException(status_code=400, detail="Введите основной текст служебной записки.")
+
+    try:
+        result = memos.create_and_sync_empty_memo(
+            purpose=purpose,
+            target_date=target_date,
+            body_text=body_text,
+            sender_first_name=user["first_name"],
+            sender_last_name=user["last_name"],
+            sender_role=user["role"],
+            room="",
+        )
+    except Exception as e:
+        logger.error(f"Ошибка генерации пустой служебки: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Не удалось сформировать документ: {e}")
+
+    num_part = f" №{result['memo_number']}" if result["memo_number"] is not None else ""
+    if result["google_synced"] and result["file_url"]:
+        sync_info = (
+            f"📊 <b>Записано в Google Таблицу</b> (номер: <code>{result['memo_number']}</code>)\n"
+            f"🔗 <b>Google Диск:</b> {result['file_url']}"
+        )
+    else:
+        err_note = result.get("google_error") or "Google Apps Script не подключён"
+        sync_info = f"⚠️ <i>Документ создан локально, но не синхронизирован с Google ({err_note}).</i>"
+
+    target_date_line = f"🗓 <b>На дату:</b> {target_date}\n" if target_date else ""
+    caption = (
+        f"✅ <b>Служебная записка{num_part} готова!</b>\n\n"
+        f"📌 <b>На что:</b> {purpose}\n"
+        f"📅 <b>От даты:</b> {result['date_str']}\n"
+        f"{target_date_line}"
+        f"{sync_info}"
+    )
+
+    try:
+        bot.send_document(
+            chat_id=uid,
+            document=(result["filename"], io.BytesIO(result["doc_bytes"])),
+            caption=caption,
+        )
+    except Exception as e:
+        logger.warning(f"Не удалось отправить служебку автору {uid} в ЛС: {e}")
+
+    creator_full = f"{user['first_name']} {user['last_name']}".strip()
+    notify_caption = (
+        f"📄 <b>Создана новая служебная записка{num_part}</b>\n\n"
+        f"👤 <b>Автор:</b> {creator_full} ({user['role']})\n"
+        f"📌 <b>На что:</b> {purpose}\n"
+        f"📅 <b>От даты:</b> {result['date_str']}\n"
+        f"{target_date_line}"
+        f"{sync_info}"
+    )
+    notify_memo_recipients(uid, user["role"], result["filename"], result["doc_bytes"], notify_caption)
+
+    dl_token = _store_temp_doc(uid, result["filename"], result["doc_bytes"])
+    return {
+        "ok": True,
+        "filename": result["filename"],
+        "memo_number": result["memo_number"],
+        "date_str": result["date_str"],
+        "file_url": result["file_url"],
+        "google_synced": result["google_synced"],
+        "google_error": result["google_error"],
+        "download_token": dl_token,
+    }
+
+
+@app.post("/api/memos/room")
+def create_room_memo(data: RoomMemoRequest, tg_user: dict = Depends(get_tg_user)):
+    user = _require_registered(tg_user)
+    uid = int(tg_user["id"])
+
+    title = data.title.strip()
+    room = data.room.strip()
+    address = data.address.strip()
+    target_date = data.target_date.strip()
+    time_range = data.time_range.strip()
+    purpose = data.purpose.strip()
+
+    if len(title) < 2:
+        raise HTTPException(status_code=400, detail="Укажите название служебной записки.")
+    if len(room) < 1:
+        raise HTTPException(status_code=400, detail="Укажите номер аудитории.")
+    if len(address) < 3:
+        raise HTTPException(status_code=400, detail="Укажите адрес корпуса.")
+    if len(target_date) < 4:
+        raise HTTPException(status_code=400, detail="Укажите дату бронирования.")
+    if len(time_range) < 3:
+        raise HTTPException(status_code=400, detail="Укажите интервал времени.")
+    if len(purpose) < 2:
+        raise HTTPException(status_code=400, detail="Укажите цель бронирования.")
+
+    # Если передано отчество — сохраняем в профиль пользователя
+    patr = data.patronymic.strip()
+    if patr and patr != (user.get("patronymic") or "").strip():
+        db.update_user_patronymic(uid, patr)
+        user = db.get_user(uid) or user
+
+    fio_full = data.fio_full.strip()
+    if not fio_full:
+        saved_patr = (user.get("patronymic") or "").strip()
+        fio_full = f"{user['last_name']} {user['first_name']} {saved_patr}".strip()
+
+    try:
+        result = memos.create_and_sync_room_memo(
+            title=title,
+            fio_full=fio_full,
+            room=room,
+            address=address,
+            target_date=target_date,
+            time_range=time_range,
+            purpose=purpose,
+            sender_first_name=user["first_name"],
+            sender_last_name=user["last_name"],
+            sender_role=user["role"],
+        )
+    except Exception as e:
+        logger.error(f"Ошибка генерации служебки на бронь кабинета: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Не удалось сформировать документ: {e}")
+
+    num_part = f" №{result['memo_number']}" if result["memo_number"] is not None else ""
+    if result["google_synced"] and result["file_url"]:
+        sync_info = (
+            f"📊 <b>Записано в Google Таблицу</b> (номер: <code>{result['memo_number']}</code>)\n"
+            f"🔗 <b>Google Диск:</b> {result['file_url']}"
+        )
+    else:
+        err_note = result.get("google_error") or "Google Apps Script не подключён"
+        sync_info = f"⚠️ <i>Документ создан локально, но не синхронизирован с Google ({err_note}).</i>"
+
+    formatted_time = memos.format_time_range(time_range)
+    caption = (
+        f"✅ <b>Служебная записка{num_part} (бронь кабинета) готова!</b>\n\n"
+        f"📌 <b>Название (в таблице):</b> {title}\n"
+        f"🏫 <b>Кабинет:</b> {room} ({address})\n"
+        f"📅 <b>От даты:</b> {result['date_str']}\n"
+        f"🗓 <b>На дату:</b> {target_date} ({formatted_time})\n"
+        f"{sync_info}"
+    )
+
+    try:
+        bot.send_document(
+            chat_id=uid,
+            document=(result["filename"], io.BytesIO(result["doc_bytes"])),
+            caption=caption,
+        )
+    except Exception as e:
+        logger.warning(f"Не удалось отправить служебку автору {uid} в ЛС: {e}")
+
+    notify_caption = (
+        f"📄 <b>Создана новая служебная записка{num_part} (бронь кабинета)</b>\n\n"
+        f"👤 <b>Автор:</b> {fio_full} ({user['role']})\n"
+        f"📌 <b>Название (в таблице):</b> {title}\n"
+        f"🏫 <b>Кабинет:</b> {room} ({address})\n"
+        f"📅 <b>От даты:</b> {result['date_str']}\n"
+        f"🗓 <b>На дату:</b> {target_date} ({formatted_time})\n"
+        f"{sync_info}"
+    )
+    notify_memo_recipients(uid, user["role"], result["filename"], result["doc_bytes"], notify_caption)
+
+    dl_token = _store_temp_doc(uid, result["filename"], result["doc_bytes"])
+    return {
+        "ok": True,
+        "filename": result["filename"],
+        "memo_number": result["memo_number"],
+        "date_str": result["date_str"],
+        "file_url": result["file_url"],
+        "google_synced": result["google_synced"],
+        "google_error": result["google_error"],
+        "body_text": result.get("body_text", ""),
+        "download_token": dl_token,
+    }
+
+
+# ==========================================
+# ПРОТОКОЛЫ СОБРАНИЙ
+# ==========================================
+
+@app.post("/api/protocols/generate")
+async def generate_protocol(
+    agenda: str = Form(...),
+    mode: str = Form("ai"),
+    meeting_time: str = Form(""),
+    meeting_place: str = Form(""),
+    protocol_number: str = Form("___"),
+    transcript_text: str = Form(""),
+    file: UploadFile | None = File(default=None),
+    tg_user: dict = Depends(get_tg_user),
+):
+    _require_roles(
+        tg_user,
+        PROTOCOL_ROLES,
+        "Создавать протоколы собраний могут только Председатель и Секретарь.",
+    )
+    uid = int(tg_user["id"])
+
+    agenda_clean = format_agenda_list(agenda.strip())
+    if len(agenda_clean) < 3:
+        raise HTTPException(status_code=400, detail="Введите пункты повестки собрания.")
+
+    final_time = meeting_time.strip() or datetime.now().strftime("%d.%m.%Y")
+    final_place = meeting_place.strip() or "Кабинет ПРОФ.ИСПО"
+    final_number = protocol_number.strip() or "___"
+
+    final_transcript: str | None = None
+
+    if mode == "transcript":
+        if file is not None and file.filename:
+            raw_bytes = await file.read()
+            if not raw_bytes:
+                raise HTTPException(status_code=400, detail="Загруженный файл пуст.")
+            fname = file.filename.lower()
+            ctype = (file.content_type or "").lower()
+
+            audio_exts = {
+                ".mp3": "audio/mpeg",
+                ".wav": "audio/wav",
+                ".m4a": "audio/mp4",
+                ".ogg": "audio/ogg",
+                ".oga": "audio/ogg",
+                ".aac": "audio/aac",
+                ".flac": "audio/flac",
+                ".webm": "audio/webm",
+            }
+            matched_audio_mime = None
+            for ext, mt in audio_exts.items():
+                if fname.endswith(ext):
+                    matched_audio_mime = mt
+                    break
+
+            if ctype.startswith("audio/") or matched_audio_mime:
+                mime_to_use = matched_audio_mime or ctype or "audio/ogg"
+                try:
+                    final_transcript = protocols.transcribe_audio_with_gemini(raw_bytes, mime_type=mime_to_use)
+                except Exception as e:
+                    raise HTTPException(status_code=500, detail=f"Ошибка расшифровки аудио через Gemini: {e}")
+
+                # Отправляем расшифровку .txt пользователю в Telegram
+                try:
+                    bot.send_document(
+                        chat_id=uid,
+                        document=(
+                            f"Расшифровка_{datetime.now().strftime('%d.%m.%Y')}.txt",
+                            io.BytesIO(final_transcript.encode("utf-8")),
+                        ),
+                        caption="📝 <b>Расшифровка аудио готова!</b>",
+                    )
+                except Exception:
+                    pass
+            elif fname.endswith(".docx"):
+                from docx import Document
+                doc_in = Document(io.BytesIO(raw_bytes))
+                final_transcript = "\n".join(p.text for p in doc_in.paragraphs if p.text.strip())
+            elif fname.endswith(".txt"):
+                final_transcript = raw_bytes.decode("utf-8", errors="replace").strip()
+            else:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Поддерживаются аудио (.mp3, .m4a, .ogg, .wav, .aac, .flac, .webm) и документы (.txt, .docx).",
+                )
+        elif transcript_text.strip():
+            final_transcript = transcript_text.strip()
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="Прикрепите аудио/текстовый файл или вставьте текст расшифровки.",
+            )
+
+    team_members = db.get_all_users()
+    try:
+        result = protocols.create_and_sync_protocol(
+            agenda=agenda_clean,
+            meeting_time=final_time,
+            meeting_place=final_place,
+            team_members=team_members,
+            transcript=final_transcript,
+            protocol_number=final_number,
+        )
+    except Exception as e:
+        logger.error(f"Ошибка создания протокола: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Не удалось сформировать протокол: {e}")
+
+    mode_label = "По расшифровке" if final_transcript else "Сгенерирован по повестке"
+    ai_note = "" if result["ai_used"] else f"\n⚠️ <i>ИИ не использован ({result['ai_error']}) — создан базовый шаблон.</i>"
+    if result["file_url"]:
+        drive_info = f"🔗 <b>Google Диск:</b> {result['file_url']}"
+    else:
+        drive_info = f"⚠️ <i>Не удалось загрузить на Google Диск ({result.get('drive_error') or 'не настроен скрипт'}).</i>"
+
+    caption = (
+        f"✅ <b>Протокол собрания готов!</b>\n\n"
+        f"⚙️ <b>Режим:</b> {mode_label}\n"
+        f"{drive_info}{ai_note}"
+    )
+
+    try:
+        bot.send_document(
+            chat_id=uid,
+            document=(result["filename"], io.BytesIO(result["doc_bytes"])),
+            caption=caption,
+        )
+    except Exception as e:
+        logger.warning(f"Не удалось отправить протокол пользователю {uid} в ЛС: {e}")
+
+    dl_token = _store_temp_doc(uid, result["filename"], result["doc_bytes"])
+    return {
+        "ok": True,
+        "filename": result["filename"],
+        "file_url": result["file_url"],
+        "drive_error": result["drive_error"],
+        "ai_used": result["ai_used"],
+        "ai_error": result["ai_error"],
+        "download_token": dl_token,
+    }
+
+
+@app.get("/api/files/{token}")
+def download_temp_file(token: str):
+    item = _doc_cache.get(token)
+    if not item:
+        raise HTTPException(status_code=404, detail="Ссылка на скачивание истекла. Файл также отправлен в чат с ботом.")
+    encoded_name = quote(item["filename"])
+    return Response(
+        content=item["bytes"],
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}",
+        },
+    )
+
+
+# ==========================================
+# ГРАФИК УБОРКИ
+# ==========================================
+
+@app.get("/api/cleaning")
+def get_cleaning(tg_user: dict = Depends(get_tg_user)):
+    _require_registered(tg_user)
+    return {"dates": db.get_cleaning_schedule()}
+
+
+@app.post("/api/cleaning")
+def add_cleaning(data: CleaningDateRequest, tg_user: dict = Depends(get_tg_user)):
+    _require_roles(tg_user, CLEANING_ROLES, "Управлять графиком уборки могут только Председатель и Завхоз.")
+    cleaning_date = data.cleaning_date.strip()
+    if not cleaning_date:
+        raise HTTPException(status_code=400, detail="Укажите дату уборки.")
+    cid = db.add_cleaning_date(cleaning_date, data.comment.strip())
+    return {"ok": True, "id": cid}
+
+
+@app.delete("/api/cleaning/{item_id}")
+def delete_cleaning(item_id: int, tg_user: dict = Depends(get_tg_user)):
+    _require_roles(tg_user, CLEANING_ROLES, "Управлять графиком уборки могут только Председатель и Завхоз.")
+    db.delete_cleaning_date(item_id)
+    return {"ok": True}
+
+
+# ==========================================
+# КОМАНДА
+# ==========================================
+
+@app.get("/api/team")
+def get_team(tg_user: dict = Depends(get_tg_user)):
+    _require_registered(tg_user)
+    users = db.get_all_users()
+    taken_dict = {u["role"]: u for u in users}
+    roster = []
+    for r in ROLES:
+        member = taken_dict.get(r)
+        roster.append({
+            "role": r,
+            "occupied": member is not None,
+            "user": member,
+        })
+    return {"team": roster, "users": users}
+
+
+@app.post("/api/team/remove")
+def remove_member(data: RemoveMemberRequest, tg_user: dict = Depends(get_tg_user)):
+    _require_roles(tg_user, ADMIN_ROLES, "Снимать сотрудников с должности может только Председатель.")
+    if int(tg_user["id"]) == data.target_user_id:
+        raise HTTPException(status_code=400, detail="Нельзя снять самого себя.")
+    target = db.get_user(data.target_user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Сотрудник не найден.")
+
+    db.delete_user(data.target_user_id)
+    try:
+        bot.send_message(
+            data.target_user_id,
+            f"⚠️ <b>Внимание!</b>\n\n"
+            f"Председатель снял вас с должности <b>{target['role']}</b>.\n"
+            f"Ваш профиль был сброшен. Чтобы зарегистрироваться заново, откройте Mini App через /start.",
+        )
+    except Exception:
+        pass
+    return {"ok": True}
+
+
+# ==========================================
+# ТЕМЫ ФОРУМА И НАСТРОЙКИ
+# ==========================================
+
+@app.get("/api/topics")
+def get_topics(tg_user: dict = Depends(get_tg_user)):
+    _require_registered(tg_user)
+    return {
+        "topics": db.get_forum_topics(),
+        "active_topic_id": db.get_setting("general_topic_id", ""),
+        "chat_id": db.get_setting("general_chat_id", str(GENERAL_CHAT_ID or "")),
+    }
+
+
+@app.post("/api/topics/active")
+def set_active_topic(data: SetActiveTopicRequest, tg_user: dict = Depends(get_tg_user)):
+    _require_roles(tg_user, ADMIN_ROLES, "Настраивать тему группы может только Председатель.")
+    val = str(data.thread_id).strip() if data.thread_id and str(data.thread_id) != "none" else ""
+    db.set_setting("general_topic_id", val)
+    return {"ok": True, "active_topic_id": val}
+
+
+@app.get("/api/settings")
+def get_settings(tg_user: dict = Depends(get_tg_user)):
+    _require_registered(tg_user)
+    return {
+        "workplan_url": WORKPLAN_URL,
+        "bot_username": _get_bot_username(),
+        "chat_id": db.get_setting("general_chat_id", str(GENERAL_CHAT_ID or "")),
+        "topic_id": db.get_setting("general_topic_id", ""),
+    }
+
+
+# ==========================================
+# СТАТИКА МИНИ-ПРИЛОЖЕНИЯ (fallback / прямой доступ)
+# ==========================================
+
+if os.path.isdir(DOCS_DIR):
+    app.mount("/", StaticFiles(directory=DOCS_DIR, html=True), name="static_docs")
+else:
+    @app.api_route("/", methods=["GET", "HEAD"])
+    def serve_index():
+        return {"ok": True, "message": "PROFTools Mini App API is running."}

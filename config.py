@@ -1,10 +1,27 @@
 import os
+from urllib.parse import urlencode, urlparse, urlunparse, parse_qsl
 from dotenv import load_dotenv
 
 load_dotenv()
 
 # Токен бота из Telegram @BotFather
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+
+# URL веб-приложения (например, GitHub Pages: https://demorrtal.github.io/proftools/)
+WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip()
+
+# Публичный HTTPS URL бэкенд-API на сервере (если фронт на github.io, передаётся в ?api=...)
+API_PUBLIC_URL = os.getenv("API_PUBLIC_URL", "").strip().rstrip("/")
+
+# Локальный хост и порт для FastAPI / Uvicorn
+WEBAPP_HOST = os.getenv("WEBAPP_HOST", "127.0.0.1").strip()
+WEBAPP_PORT = int(os.getenv("WEBAPP_PORT", "8000"))
+
+# Ссылка на Google Таблицу с планом работы профбюро
+WORKPLAN_URL = os.getenv(
+    "WORKPLAN_URL",
+    "https://docs.google.com/spreadsheets/d/1tS4d_nbAoP4bjHVnFgZBJu2ddpYKa7es_PRqyUODJgU/edit?usp=drive_link",
+).strip()
 
 # ID общего чата для задач "ВСЕ" (можно задать в .env или настроить прямо из бота командой /set_group в группе)
 GENERAL_CHAT_ID = os.getenv("GENERAL_CHAT_ID")
@@ -62,3 +79,21 @@ MEMO_NOTIFY_ROLES = ["Председатель", "1-й заместитель", 
 
 # Должности с правами создания протоколов собраний профбюро
 PROTOCOL_ROLES = ["Председатель", "Секретарь"]
+
+
+def build_effective_webapp_url(webapp_url: str | None = None, api_public_url: str | None = None) -> str:
+    """Формирует итоговый URL для Telegram Mini App (при необходимости добавляя ?api=...)."""
+    base = (webapp_url if webapp_url is not None else WEBAPP_URL).strip()
+    api = (api_public_url if api_public_url is not None else API_PUBLIC_URL).strip().rstrip("/")
+    if not base:
+        return api
+    if not api:
+        return base
+    # Если фронт и бэк на одном домене, ?api не нужен
+    parsed_base = urlparse(base)
+    parsed_api = urlparse(api)
+    if parsed_base.netloc == parsed_api.netloc:
+        return base
+    query_pairs = dict(parse_qsl(parsed_base.query))
+    query_pairs["api"] = api
+    return urlunparse(parsed_base._replace(query=urlencode(query_pairs)))

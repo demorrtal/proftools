@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>ПРОФ.ИСПО — Мини-приложение</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="./styles.css?v=2">
+</head>
+<body>
+  <div id="app">
+    <!-- Шапка -->
+    <header class="app-header">
+      <div class="user-profile" id="headerProfileBtn">
+        <div class="user-avatar" id="userAvatar">П</div>
+        <div class="user-meta">
+          <div class="user-name" id="userName">Загрузка…</div>
+          <div class="user-role-badge" id="userRoleBadge">ПРОФ.ИСПО</div>
+        </div>
+      </div>
+      <button class="icon-btn" id="refreshBtn" title="Обновить данные" aria-label="Обновить">↻</button>
+    </header>
+
+    <!-- Состояние ошибки подключения / открытия вне Telegram -->
+    <div id="fatalBanner" class="fatal-banner hidden">
+      <div class="fatal-icon">⚠️</div>
+      <div class="fatal-title" id="fatalTitle">Нет подключения к серверу</div>
+      <div class="fatal-text" id="fatalText"></div>
+      <button id="retryInitBtn" class="btn btn-primary">Повторить</button>
+    </div>
+
+    <!-- Основной контент -->
+    <main class="app-content" id="mainContent">
+
+      <!-- 1. ЗАДАЧИ -->
+      <section id="tab-tasks" class="tab-pane active">
+        <div class="section-top-row">
+          <div class="filter-bar" id="tasksFilterBar">
+            <button class="filter-pill active" data-filter="my">Мои задачи</button>
+            <button class="filter-pill admin-only hidden" data-filter="active">Все активные</button>
+            <button class="filter-pill admin-only hidden" data-filter="completed">Выполненные</button>
+          </div>
+          <button id="openCreateTaskBtn" class="btn btn-sm btn-primary admin-only hidden">+ Задача</button>
+        </div>
+
+        <div id="tasksList" class="stack-list">
+          <div class="empty-state">Загрузка задач…</div>
+        </div>
+      </section>
+
+      <!-- 2. ДОКУМЕНТЫ (Служебные записки + Протоколы) -->
+      <section id="tab-docs" class="tab-pane">
+        <div class="segmented-control" id="docsModeSwitch">
+          <button class="seg-btn active" data-doc-panel="memo">📝 Служебная записка</button>
+          <button class="seg-btn protocol-only hidden" data-doc-panel="protocol">📑 Протокол собрания</button>
+        </div>
+
+        <!-- Подпанель: Служебная записка -->
+        <div id="doc-panel-memo" class="doc-panel active">
+          <div class="card">
+            <div class="sub-tabs" id="memoTypeSwitch">
+              <button class="sub-tab active" data-memo-type="room">🏫 Бронь кабинета</button>
+              <button class="sub-tab" data-memo-type="empty">📄 Пустой шаблон</button>
+            </div>
+
+            <!-- Форма: Бронь кабинета -->
+            <form id="roomMemoForm" class="form-stack">
+              <div class="form-group">
+                <label class="form-label">Название (в таблицу и имя файла)</label>
+                <input type="text" id="roomMemoTitle" class="form-input" placeholder="Например: Собрание ивента" required>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label class="form-label">Кабинет / аудитория</label>
+                  <input type="text" id="roomMemoRoom" class="form-input" placeholder="257 или 110, 255" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">На какую дату</label>
+                  <input type="text" id="roomMemoDate" class="form-input" placeholder="15.12.2026" required>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">Адрес корпуса</label>
+                <div class="quick-chips">
+                  <button type="button" class="chip-btn" data-addr="пр. Энгельса, 23">пр. Энгельса, 23</button>
+                  <button type="button" class="chip-btn" data-addr="пр. Приморский, 63">пр. Приморский, 63</button>
+                </div>
+                <input type="text" id="roomMemoAddress" class="form-input" value="пр. Энгельса, 23" placeholder="Адрес корпуса" required>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label class="form-label">Время</label>
+                  <input type="text" id="roomMemoTime" class="form-input" placeholder="17:00-20:00" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Отчество (для ФИО)</label>
+                  <input type="text" id="roomMemoPatronymic" class="form-input" placeholder="Андреевич">
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">Цель (для текста «Для проведения …»)</label>
+                <input type="text" id="roomMemoPurpose" class="form-input" placeholder="собрания ивент-отдела" required>
+              </div>
+
+              <button type="submit" id="submitRoomMemoBtn" class="btn btn-primary btn-block">📄 Сформировать и отправить</button>
+            </form>
+
+            <!-- Форма: Пустой шаблон -->
+            <form id="emptyMemoForm" class="form-stack hidden">
+              <div class="form-group">
+                <label class="form-label">На что (тема для таблицы и файла)</label>
+                <input type="text" id="emptyMemoPurpose" class="form-input" placeholder="Например: Согласование мероприятия" required>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">На какую дату (необязательно)</label>
+                <input type="text" id="emptyMemoDate" class="form-input" placeholder="15.12.2026">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">Основной текст служебной записки</label>
+                <textarea id="emptyMemoBody" class="form-input" rows="5" placeholder="Текст после «Уважаемый Роман Анатольевич!»" required></textarea>
+              </div>
+
+              <button type="submit" id="submitEmptyMemoBtn" class="btn btn-primary btn-block">📄 Сформировать и отправить</button>
+            </form>
+
+            <div id="memoResultBox" class="result-box hidden"></div>
+          </div>
+        </div>
+
+        <!-- Подпанель: Протокол собрания (Председатель и Секретарь) -->
+        <div id="doc-panel-protocol" class="doc-panel hidden">
+          <div class="card">
+            <div class="card-header-row">
+              <h2 class="card-title">📑 Протокол собрания</h2>
+              <button type="button" id="pullLatestAgendaBtn" class="btn btn-sm btn-secondary">📋 Из последнего собрания</button>
+            </div>
+
+            <form id="protocolForm" class="form-stack">
+              <div class="form-group">
+                <label class="form-label">Повестка собрания (каждый пункт с новой строки)</label>
+                <textarea id="protoAgenda" class="form-input" rows="4" placeholder="1. Подготовка к мероприятию&#10;2. Организационные вопросы" required></textarea>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label class="form-label">Дата / время собрания</label>
+                  <input type="text" id="protoTime" class="form-input" placeholder="Сегодня">
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Место проведения</label>
+                  <input type="text" id="protoPlace" class="form-input" placeholder="Кабинет ПРОФ.ИСПО">
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">Номер протокола (необязательно)</label>
+                <input type="text" id="protoNumber" class="form-input" placeholder="Например: 14 (или оставить пустым)">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">Способ заполнения</label>
+                <div class="sub-tabs" id="protoModeSwitch">
+                  <button type="button" class="sub-tab active" data-proto-mode="ai">🤖 По повестке (ИИ)</button>
+                  <button type="button" class="sub-tab" data-proto-mode="transcript">🎙️ Аудио / расшифровка</button>
+                </div>
+              </div>
+
+              <div id="protoTranscriptBlock" class="form-stack hidden">
+                <div class="form-group">
+                  <label class="form-label">Загрузить аудио (.mp3, .m4a, .ogg, .wav) или текст (.txt, .docx)</label>
+                  <input type="file" id="protoFile" class="form-input file-input" accept="audio/*,.mp3,.m4a,.ogg,.oga,.wav,.aac,.flac,.webm,.txt,.docx">
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Или вставьте текст расшифровки</label>
+                  <textarea id="protoTranscriptText" class="form-input" rows="4" placeholder="Текст расшифровки собрания…"></textarea>
+                </div>
+              </div>
+
+              <button type="submit" id="submitProtoBtn" class="btn btn-primary btn-block">📑 Сформировать протокол</button>
+            </form>
+
+            <div id="protoResultBox" class="result-box hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. СОБРАНИЯ И УБОРКА -->
+      <section id="tab-events" class="tab-pane">
+        <!-- Блок собраний -->
+        <div class="card">
+          <div class="card-header-row">
+            <h2 class="card-title">📢 Собрания</h2>
+            <button id="openMeetingModalBtn" class="btn btn-sm btn-primary leadership-only hidden">+ Назначить</button>
+          </div>
+          <div id="meetingsList" class="stack-list">
+            <div class="empty-state">Загрузка собраний…</div>
+          </div>
+        </div>
+
+        <!-- Блок графика уборки -->
+        <div class="card">
+          <div class="card-header-row">
+            <h2 class="card-title">🧹 График уборки</h2>
+            <button id="openCleaningModalBtn" class="btn btn-sm btn-primary cleaning-only hidden">+ Дата</button>
+          </div>
+          <div id="cleaningList" class="stack-list">
+            <div class="empty-state">Загрузка графика…</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. КОМАНДА -->
+      <section id="tab-team" class="tab-pane">
+        <div class="card">
+          <div class="card-header-row">
+            <h2 class="card-title">👥 Команда ПРОФ.ИСПО</h2>
+            <span class="pill-count" id="teamCountBadge">0 / 11</span>
+          </div>
+          <div id="teamList" class="stack-list">
+            <div class="empty-state">Загрузка команды…</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. ПРОФИЛЬ И НАСТРОЙКИ -->
+      <section id="tab-info" class="tab-pane">
+        <!-- Профиль -->
+        <div class="card">
+          <div class="card-header-row">
+            <h2 class="card-title">👤 Мой профиль</h2>
+            <button id="editProfileBtn" class="btn btn-sm btn-secondary">✏️ Изменить</button>
+          </div>
+          <div id="profileDetails" class="info-rows"></div>
+        </div>
+
+        <!-- План работы -->
+        <div class="card">
+          <h2 class="card-title">📊 План работы профбюро</h2>
+          <p class="hint-text">Актуальная Google Таблица с планом работы команды.</p>
+          <button id="openWorkplanBtn" class="btn btn-secondary btn-block">📄 Открыть Google Таблицу</button>
+        </div>
+
+        <!-- Управление группой и темами (Только Председатель) -->
+        <div class="card admin-only hidden" id="adminTopicsCard">
+          <h2 class="card-title">📌 Тема в группе (задачи «ВСЕ»)</h2>
+          <p class="hint-text" id="boundChatInfo">Привязанная группа: —</p>
+          <div id="topicsList" class="stack-list"></div>
+          <div class="divider"></div>
+          <button id="addToGroupBtn" class="btn btn-secondary btn-block">➕ Добавить бота в группу</button>
+          <p class="hint-text small-top">
+            Чтобы привязать чат или добавить новую ветку форума, отправьте в группе <code>/set_group</code> или в нужном топике <code>/set_topic Название</code>.
+          </p>
+        </div>
+
+        <!-- Справка -->
+        <div class="card">
+          <h2 class="card-title">❓ Справка</h2>
+          <ul class="help-list">
+            <li>Все задачи, документы, собрания и график уборки доступны здесь, в Mini App.</li>
+            <li>Бот автоматически присылает напоминания о дедлайнах за <b>5, 3 и 1 день</b>, а также при просрочке.</li>
+            <li>В рабочем чате работает команда <code>/all [текст]</code> для отметки всей команды (Председатель и 1-й зам).</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+
+    <!-- Нижняя навигация -->
+    <nav class="bottom-nav">
+      <button class="nav-item active" data-tab="tab-tasks">
+        <span class="nav-icon">📋</span>
+        <span class="nav-label">Задачи</span>
+      </button>
+      <button class="nav-item" data-tab="tab-docs">
+        <span class="nav-icon">📝</span>
+        <span class="nav-label">Документы</span>
+      </button>
+      <button class="nav-item" data-tab="tab-events">
+        <span class="nav-icon">📢</span>
+        <span class="nav-label">События</span>
+      </button>
+      <button class="nav-item" data-tab="tab-team">
+        <span class="nav-icon">👥</span>
+        <span class="nav-label">Команда</span>
+      </button>
+      <button class="nav-item" data-tab="tab-info">
+        <span class="nav-icon">⚙️</span>
+        <span class="nav-label">Профиль</span>
+      </button>
+    </nav>
+
+    <!-- MODAL: Регистрация / Редактирование профиля -->
+    <div id="profileModal" class="modal-overlay">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h2 class="modal-title" id="profileModalTitle">👋 Регистрация</h2>
+          <button class="modal-close hidden" id="closeProfileModalBtn">✕</button>
+        </div>
+        <p class="modal-subtitle" id="profileModalSub">Заполните данные для работы в ПРОФ.ИСПО:</p>
+
+        <form id="profileForm" class="form-stack">
+          <div class="form-group">
+            <label class="form-label">Имя</label>
+            <input type="text" id="regFirstName" class="form-input" placeholder="Иван" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Фамилия</label>
+            <input type="text" id="regLastName" class="form-input" placeholder="Иванов" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Отчество (для служебных записок и протоколов)</label>
+            <input type="text" id="regPatronymic" class="form-input" placeholder="Андреевич">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Учебная группа</label>
+            <input type="text" id="regGroup" class="form-input" placeholder="Например: 211-321" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Должность (свободные)</label>
+            <select id="regRoleSelect" class="form-input" required></select>
+          </div>
+          <button type="submit" id="submitProfileBtn" class="btn btn-primary btn-block">Сохранить</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: Новая задача (Председатель) -->
+    <div id="createTaskModal" class="modal-overlay">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h2 class="modal-title">➕ Новая задача</h2>
+          <button class="modal-close" data-close-modal="createTaskModal">✕</button>
+        </div>
+        <form id="createTaskForm" class="form-stack">
+          <div class="form-group">
+            <label class="form-label">Суть задачи</label>
+            <textarea id="taskTitleInput" class="form-input" rows="3" placeholder="Опишите, что нужно сделать…" required></textarea>
+          </div>
+          <div class="form-group">
+            <div class="label-row">
+              <label class="form-label">Кому назначить</label>
+              <button type="button" id="toggleAllRolesBtn" class="btn-link">⭐ Выбрать ВСЕ</button>
+            </div>
+            <div id="rolesGrid" class="roles-grid"></div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Дедлайн</label>
+            <input type="datetime-local" id="taskDeadlineInput" class="form-input" required>
+          </div>
+          <button type="submit" id="submitTaskBtn" class="btn btn-primary btn-block">🚀 Опубликовать задачу</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: Продлить дедлайн -->
+    <div id="extendModal" class="modal-overlay">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h2 class="modal-title">⏳ Продлить дедлайн</h2>
+          <button class="modal-close" data-close-modal="extendModal">✕</button>
+        </div>
+        <p class="modal-subtitle" id="extendTaskTitle"></p>
+        <form id="extendTaskForm" class="form-stack">
+          <div class="form-group">
+            <label class="form-label">Новый дедлайн</label>
+            <input type="datetime-local" id="extendDeadlineInput" class="form-input" required>
+          </div>
+          <button type="submit" id="confirmExtendBtn" class="btn btn-primary btn-block">Сохранить</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: Назначить собрание (Председатель и 1-й зам) -->
+    <div id="meetingModal" class="modal-overlay">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h2 class="modal-title">📢 Назначить собрание</h2>
+          <button class="modal-close" data-close-modal="meetingModal">✕</button>
+        </div>
+        <form id="meetingForm" class="form-stack">
+          <div class="form-group">
+            <label class="form-label">Дата и время</label>
+            <input type="text" id="meetingTimeInput" class="form-input" placeholder="Например: 25.12 (среда) в 17:30" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Место проведения</label>
+            <input type="text" id="meetingPlaceInput" class="form-input" placeholder="Например: Кабинет профбюро (ауд. 320)" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Повестка дня (каждый пункт с новой строки)</label>
+            <textarea id="meetingAgendaInput" class="form-input" rows="4" placeholder="1. Подготовка к мероприятию&#10;2. План на неделю&#10;3. Разное" required></textarea>
+          </div>
+          <button type="submit" id="submitMeetingBtn" class="btn btn-primary btn-block">📢 Опубликовать собрание</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: Добавить дату уборки -->
+    <div id="cleaningModal" class="modal-overlay">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h2 class="modal-title">🧹 Новая дата уборки</h2>
+          <button class="modal-close" data-close-modal="cleaningModal">✕</button>
+        </div>
+        <form id="cleaningForm" class="form-stack">
+          <div class="form-group">
+            <label class="form-label">Дата</label>
+            <input type="text" id="newCleaningDateInput" class="form-input" placeholder="Например: 28.12.2026" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Комментарий (необязательно)</label>
+            <input type="text" id="newCleaningCommentInput" class="form-input" placeholder="Например: Генеральная уборка">
+          </div>
+          <button type="submit" id="submitCleaningBtn" class="btn btn-primary btn-block">Добавить</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Toast уведомление -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="./app.js?v=2"></script>
+</body>
+</html>

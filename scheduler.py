@@ -115,7 +115,7 @@ def check_deadlines(bot):
                     f"👥 <b>Ответственные:</b> {target_display}\n"
                     f"⏰ <b>Дедлайн был:</b> {deadline_str}\n"
                     f"👤 <b>Создал задачу:</b> {task['creator_name']}\n\n"
-                    f"Вы можете проверить статус или продлить дедлайн через команду /tasks."
+                    f"Вы можете проверить статус или продлить дедлайн в мини-приложении."
                 )
                 notify_chairmen(bot, msg_chairman)
 

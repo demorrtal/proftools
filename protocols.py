@@ -466,7 +466,7 @@ def build_protocol_from_template(
             clean_title = re.sub(r"^\d+[\.\)]\s*", "", raw_title).strip() or f"Вопрос {idx}."
             p_ag = _insert_para_after(anchor)
             _configure_para(p_ag, align=WD_ALIGN_PARAGRAPH.LEFT, line_spacing=1.5, left_twips=720, hanging_twips=360)
-            r_ag = p_ag.add_run(f"{idx}.\t{clean_title}")
+            r_ag = p_ag.add_run(f"{idx}. {clean_title}")
             _set_run_font(r_ag, size_pt=14.0, bold=False)
             anchor = p_ag
 

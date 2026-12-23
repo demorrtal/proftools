@@ -204,6 +204,8 @@
       <div class="info-line"><span class="info-key">ФИО</span><span class="info-val">${esc(fio)}</span></div>
       <div class="info-line"><span class="info-key">Должность</span><span class="info-val">${esc(u.role)}</span></div>
       <div class="info-line"><span class="info-key">Учебная группа</span><span class="info-val">${esc(u.group_number || "не указана")}</span></div>
+      <div class="info-line"><span class="info-key">Дата рождения</span><span class="info-val">${esc(u.birth_date || "не указана")}</span></div>
+      <div class="info-line"><span class="info-key">Телефон</span><span class="info-val">${esc(u.phone || "не указан")}</span></div>
       <div class="info-line"><span class="info-key">Telegram</span><span class="info-val">${u.username ? "@" + esc(u.username) : "—"}</span></div>
     `;
   }
@@ -220,6 +222,8 @@
     $("regLastName").value = isEdit && u ? u.last_name : tgUser.last_name || "";
     $("regPatronymic").value = isEdit && u ? u.patronymic || "" : "";
     $("regGroup").value = isEdit && u ? u.group_number || "" : "";
+    $("regBirthDate").value = isEdit && u ? u.birth_date || "" : "";
+    $("regPhone").value = isEdit && u ? u.phone || "" : "";
 
     const select = $("regRoleSelect");
     const currentRole = isEdit && u ? u.role : "";
@@ -378,10 +382,20 @@
             `;
           }
           const u = item.user;
-          const fio = `${u.first_name} ${u.last_name}`.trim();
-          const metaParts = [];
-          if (u.group_number) metaParts.push(`Гр. ${u.group_number}`);
-          if (u.username) metaParts.push(`@${u.username}`);
+          const fio = [u.last_name, u.first_name, u.patronymic].filter(Boolean).join(" ");
+          const detailsLines = [];
+          const grpBd = [];
+          if (u.group_number) grpBd.push(`🎓 ${esc(u.group_number)}`);
+          if (u.birth_date) grpBd.push(`🎂 ${esc(u.birth_date)}`);
+          if (grpBd.length) detailsLines.push(grpBd.join(" · "));
+
+          const contactParts = [];
+          if (u.phone) {
+            const cleanTel = u.phone.replace(/[^\d+]/g, "");
+            contactParts.push(`📞 <a href="tel:${esc(cleanTel)}" style="color:inherit;text-decoration:none;">${esc(u.phone)}</a>`);
+          }
+          if (u.username) contactParts.push(`@${esc(u.username)}`);
+          if (contactParts.length) detailsLines.push(contactParts.join(" · "));
 
           const canRemove =
             state.permissions.is_admin && state.profile && u.user_id !== state.profile.user_id;
@@ -393,7 +407,8 @@
             <div class="item-row">
               <div>
                 <div class="item-title">${esc(item.role)}</div>
-                <div class="item-sub"><b>${esc(fio)}</b>${metaParts.length ? " · " + esc(metaParts.join(" · ")) : ""}</div>
+                <div class="item-sub"><b>${esc(fio)}</b></div>
+                ${detailsLines.map((l) => `<div class="item-sub">${l}</div>`).join("")}
               </div>
               ${rmBtn}
             </div>
@@ -1324,6 +1339,8 @@
             last_name: $("regLastName").value.trim(),
             patronymic: $("regPatronymic").value.trim(),
             group_number: $("regGroup").value.trim(),
+            birth_date: $("regBirthDate").value.trim(),
+            phone: $("regPhone").value.trim(),
             role: $("regRoleSelect").value,
           }),
         });

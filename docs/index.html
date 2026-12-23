@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>ПРОФ.ИСПО — Мини-приложение</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./styles.css?v=4">
+  <link rel="stylesheet" href="./styles.css?v=5">
 </head>
 <body>
   <div id="app">
@@ -368,20 +368,30 @@
 
         <form id="profileForm" class="form-stack">
           <div class="form-group">
-            <label class="form-label">Имя</label>
-            <input type="text" id="regFirstName" class="form-input" placeholder="Иван" required>
-          </div>
-          <div class="form-group">
             <label class="form-label">Фамилия</label>
             <input type="text" id="regLastName" class="form-input" placeholder="Иванов" required>
           </div>
           <div class="form-group">
-            <label class="form-label">Отчество (для служебных записок и протоколов)</label>
-            <input type="text" id="regPatronymic" class="form-input" placeholder="Андреевич">
+            <label class="form-label">Имя</label>
+            <input type="text" id="regFirstName" class="form-input" placeholder="Иван" required>
           </div>
           <div class="form-group">
-            <label class="form-label">Учебная группа</label>
-            <input type="text" id="regGroup" class="form-input" placeholder="Например: 211-321" required>
+            <label class="form-label">Отчество</label>
+            <input type="text" id="regPatronymic" class="form-input" placeholder="Андреевич" required>
+          </div>
+          <div class="form-row-2">
+            <div class="form-group">
+              <label class="form-label">Учебная группа</label>
+              <input type="text" id="regGroup" class="form-input" placeholder="24290901/1091" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Дата рождения</label>
+              <input type="text" id="regBirthDate" class="form-input" placeholder="09.10.2007" required>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Номер телефона</label>
+            <input type="tel" id="regPhone" class="form-input" placeholder="+7(911)846-88-17" required>
           </div>
           <div class="form-group">
             <label class="form-label">Должность (свободные)</label>
@@ -488,6 +498,6 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script src="./app.js?v=4"></script>
+  <script src="./app.js?v=5"></script>
 </body>
 </html>

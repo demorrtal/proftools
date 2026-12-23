@@ -190,6 +190,8 @@ class RegisterRequest(BaseModel):
     last_name: str
     patronymic: str = ""
     group_number: str = ""
+    birth_date: str = ""
+    phone: str = ""
     role: str
 
 
@@ -333,14 +335,22 @@ def register_or_update_profile(data: RegisterRequest, tg_user: dict = Depends(ge
     last_name = data.last_name.strip()
     patronymic = data.patronymic.strip()
     group_number = data.group_number.strip()
+    birth_date = data.birth_date.strip()
+    phone = data.phone.strip().lstrip("'")
     role = data.role.strip()
 
     if len(first_name) < 2 or len(first_name) > 40:
         raise HTTPException(status_code=400, detail="Имя должно содержать от 2 до 40 символов.")
     if len(last_name) < 2 or len(last_name) > 40:
         raise HTTPException(status_code=400, detail="Фамилия должна содержать от 2 до 40 символов.")
+    if len(patronymic) < 2 or len(patronymic) > 40:
+        raise HTTPException(status_code=400, detail="Укажите отчество (от 2 до 40 символов).")
     if len(group_number) < 1 or len(group_number) > 30:
         raise HTTPException(status_code=400, detail="Укажите номер учебной группы (от 1 до 30 символов).")
+    if len(birth_date) < 6 or len(birth_date) > 20:
+        raise HTTPException(status_code=400, detail="Укажите дату рождения (например: 09.10.2007).")
+    if len(phone) < 7 or len(phone) > 25:
+        raise HTTPException(status_code=400, detail="Укажите корректный номер телефона (например: +7(911)846-88-17).")
     if role not in ROLES:
         raise HTTPException(status_code=400, detail="Выбрана некорректная должность.")
 
@@ -348,15 +358,14 @@ def register_or_update_profile(data: RegisterRequest, tg_user: dict = Depends(ge
     if role in taken:
         raise HTTPException(status_code=400, detail=f"Должность «{role}» уже занята другим участником.")
 
-    existing = db.get_user(uid)
-    effective_patr = patronymic if patronymic else (existing.get("patronymic") if existing else "")
-
     db.save_user(
         user_id=uid,
         first_name=first_name,
         last_name=last_name,
-        patronymic=effective_patr,
+        patronymic=patronymic,
         group_number=group_number,
+        birth_date=birth_date,
+        phone=phone,
         username=tg_user.get("username"),
         role=role,
     )

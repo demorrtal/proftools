@@ -34,13 +34,17 @@ def init_db():
             )
         """)
 
-        # Автоматическая миграция: проверка наличия колонок group_number и patronymic
+        # Автоматическая миграция: проверка наличия колонок group_number, patronymic, birth_date, phone
         cursor.execute("PRAGMA table_info(users)")
         columns = [row["name"] for row in cursor.fetchall()]
         if "group_number" not in columns:
             cursor.execute("ALTER TABLE users ADD COLUMN group_number TEXT")
         if "patronymic" not in columns:
             cursor.execute("ALTER TABLE users ADD COLUMN patronymic TEXT")
+        if "birth_date" not in columns:
+            cursor.execute("ALTER TABLE users ADD COLUMN birth_date TEXT")
+        if "phone" not in columns:
+            cursor.execute("ALTER TABLE users ADD COLUMN phone TEXT")
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS tasks (
@@ -107,33 +111,38 @@ def get_user(user_id: int):
         row = cursor.fetchone()
         return dict(row) if row else None
 
-def save_user(user_id: int, first_name: str, last_name: str, group_number: str, username: str | None, role: str, patronymic: str | None = None):
+def save_user(
+    user_id: int,
+    first_name: str,
+    last_name: str,
+    group_number: str,
+    username: str | None,
+    role: str,
+    patronymic: str | None = None,
+    birth_date: str | None = None,
+    phone: str | None = None,
+):
     now = datetime.now().isoformat()
     with get_connection() as conn:
         cursor = conn.cursor()
-        if patronymic is not None:
-            cursor.execute("""
-                INSERT INTO users (user_id, first_name, last_name, patronymic, group_number, username, role, registered_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(user_id) DO UPDATE SET
-                    first_name=excluded.first_name,
-                    last_name=excluded.last_name,
-                    patronymic=excluded.patronymic,
-                    group_number=excluded.group_number,
-                    username=excluded.username,
-                    role=excluded.role
-            """, (user_id, first_name, last_name, patronymic.strip(), group_number, username, role, now))
-        else:
-            cursor.execute("""
-                INSERT INTO users (user_id, first_name, last_name, group_number, username, role, registered_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(user_id) DO UPDATE SET
-                    first_name=excluded.first_name,
-                    last_name=excluded.last_name,
-                    group_number=excluded.group_number,
-                    username=excluded.username,
-                    role=excluded.role
-            """, (user_id, first_name, last_name, group_number, username, role, now))
+        existing = cursor.execute("SELECT patronymic, birth_date, phone FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        final_patr = patronymic.strip() if patronymic is not None else (existing["patronymic"] if existing else "")
+        final_bd = birth_date.strip() if birth_date is not None else (existing["birth_date"] if existing else "")
+        final_phone = phone.strip() if phone is not None else (existing["phone"] if existing else "")
+
+        cursor.execute("""
+            INSERT INTO users (user_id, first_name, last_name, patronymic, group_number, birth_date, phone, username, role, registered_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                first_name=excluded.first_name,
+                last_name=excluded.last_name,
+                patronymic=excluded.patronymic,
+                group_number=excluded.group_number,
+                birth_date=excluded.birth_date,
+                phone=excluded.phone,
+                username=excluded.username,
+                role=excluded.role
+        """, (user_id, first_name, last_name, final_patr, group_number, final_bd, final_phone, username, role, now))
         conn.commit()
 
 def get_taken_roles(exclude_user_id: int | None = None) -> set[str]:

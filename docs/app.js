@@ -1239,8 +1239,53 @@
       btn.addEventListener("click", () => {
         haptic("light");
         $("roomMemoAddress").value = btn.dataset.addr;
+        scheduleRoomAvailabilityCheck();
       });
     });
+
+    // Live check: is room already booked on this date?
+    let roomCheckTimer = null;
+    let roomHasConflict = false;
+    function scheduleRoomAvailabilityCheck() {
+      clearTimeout(roomCheckTimer);
+      roomCheckTimer = setTimeout(checkRoomAvailabilityNow, 280);
+    }
+
+    async function checkRoomAvailabilityNow() {
+      const box = $("roomConflictBox");
+      const submitBtn = $("submitRoomMemoBtn");
+      const room = $("roomMemoRoom").value.trim();
+      const targetDate = $("roomMemoDate").value.trim();
+      const address = $("roomMemoAddress").value.trim();
+      if (!room || !targetDate) {
+        roomHasConflict = false;
+        box.classList.add("hidden");
+        box.textContent = "";
+        submitBtn.disabled = false;
+        return;
+      }
+      try {
+        const qs = new URLSearchParams({ target_date: targetDate, room, address }).toString();
+        const res = await apiRequest(`/api/memos/room/check?${qs}`);
+        if (res.conflict) {
+          roomHasConflict = true;
+          box.textContent = res.message;
+          box.classList.remove("hidden");
+          submitBtn.disabled = true;
+          haptic("warning");
+        } else {
+          roomHasConflict = false;
+          box.classList.add("hidden");
+          box.textContent = "";
+          submitBtn.disabled = false;
+        }
+      } catch (_) {}
+    }
+
+    $("roomMemoRoom").addEventListener("input", scheduleRoomAvailabilityCheck);
+    $("roomMemoDate").addEventListener("change", scheduleRoomAvailabilityCheck);
+    $("roomMemoDate").addEventListener("input", scheduleRoomAvailabilityCheck);
+    $("roomMemoAddress").addEventListener("input", scheduleRoomAvailabilityCheck);
 
     // Preview Room Memo before sending
     $("previewRoomMemoBtn").addEventListener("click", () => {
@@ -1277,6 +1322,10 @@
     // Submit Room Memo
     $("roomMemoForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (roomHasConflict) {
+        showToast($("roomConflictBox").textContent || "Этот кабинет уже забронирован на выбранную дату", "error");
+        return;
+      }
       const btn = $("submitRoomMemoBtn");
       btn.disabled = true;
       btn.textContent = "Формирую…";

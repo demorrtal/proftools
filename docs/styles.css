@@ -633,6 +633,17 @@ html, body {
   font-size: 13px;
 }
 
+.conflict-box {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: rgba(214, 58, 58, 0.14);
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .result-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* Rows */

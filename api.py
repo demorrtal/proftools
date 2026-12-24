@@ -847,8 +847,99 @@ def delete_meeting_endpoint(meeting_id: int, tg_user: dict = Depends(get_tg_user
 
 
 # ==========================================
-# СЛУЖЕБНЫЕ ЗАПИСКИ
+# СЛУЖЕБНЫЕ ЗАПИСКИ И ПРОВЕРКА БРОНИ КАБИНЕТОВ
 # ==========================================
+
+def _extract_room_tokens(raw_rooms: str) -> list[str]:
+    """Извлекает нормализованные номера кабинетов из строк вида '255', '110, 255', 'ауд. 110 и 255'."""
+    text = (raw_rooms or "").strip().lower()
+    if not text:
+        return []
+    # Убираем типовые слова и адрес в скобках, если пришло из location вида 'Каб. 255 (пр. Энгельса, 23)'
+    text = re.sub(r"\([^)]*\)", "", text)
+    text = re.sub(r"\b(каб\.?|кабинет|ауд\.?|аудитория|аудитории|№)\b", " ", text)
+    parts = re.split(r"[,;/]+|\s+и\s+", text)
+    tokens = []
+    for p in parts:
+        cleaned = re.sub(r"[^0-9a-zа-яё\-]", "", p.strip())
+        if cleaned and cleaned not in tokens:
+            tokens.append(cleaned)
+    return tokens
+
+
+def _normalize_address(addr: str) -> str:
+    """Нормализует адрес корпуса для сравнения ('пр. Энгельса, 23' -> 'энгельса23')."""
+    text = (addr or "").strip().lower()
+    if not text:
+        return ""
+    text = re.sub(r"\b(пр\.?|проспект|ул\.?|улица|д\.?|дом|корп\.?|корпус)\b", "", text)
+    return re.sub(r"[^0-9a-zа-яё]", "", text)
+
+
+def _find_room_booking_conflict(iso_date: str, raw_rooms: str, raw_address: str = "") -> dict | None:
+    """Проверяет, занят ли хотя бы один из указанных кабинетов на эту дату (с учётом корпуса)."""
+    if not iso_date:
+        return None
+    req_rooms = set(_extract_room_tokens(raw_rooms))
+    if not req_rooms:
+        return None
+    req_addr_norm = _normalize_address(raw_address)
+
+    existing = db.get_bookings_by_date(iso_date)
+    for b in existing:
+        b_rooms_raw = b.get("room_numbers") or b.get("location") or ""
+        b_rooms = set(_extract_room_tokens(b_rooms_raw))
+        overlap = sorted(req_rooms & b_rooms)
+        if not overlap:
+            continue
+
+        # Проверяем адрес корпуса: если оба адреса заданы и это точно разные корпуса — конфликта нет
+        b_addr_raw = b.get("address") or ""
+        if not b_addr_raw and "(" in (b.get("location") or ""):
+            m_addr = re.search(r"\(([^)]+)\)", b.get("location") or "")
+            if m_addr:
+                b_addr_raw = m_addr.group(1)
+        b_addr_norm = _normalize_address(b_addr_raw)
+        if req_addr_norm and b_addr_norm and req_addr_norm != b_addr_norm:
+            continue
+
+        room_list_str = ", ".join(overlap)
+        date_ru = _format_ru_date(iso_date)
+        time_part = f", {b['event_time']}" if b.get("event_time") else ""
+        author_part = f", {b['creator_name']}" if b.get("creator_name") else ""
+        addr_part = f" ({b_addr_raw})" if b_addr_raw else ""
+        msg = (
+            f"Кабинет {room_list_str}{addr_part} на {date_ru} уже забронирован ранее: "
+            f"«{b['title']}» ({date_ru}{time_part}{author_part})."
+        )
+        return {
+            "conflict": True,
+            "rooms": overlap,
+            "booking": b,
+            "message": msg,
+        }
+    return None
+
+
+@app.get("/api/memos/room/check")
+def check_room_availability(
+    target_date: str = Query(""),
+    room: str = Query(""),
+    address: str = Query(""),
+    tg_user: dict = Depends(get_tg_user),
+):
+    _require_registered(tg_user)
+    iso_date = _extract_iso_date(target_date)
+    if not iso_date or not room.strip():
+        return {"conflict": False, "message": ""}
+    conflict = _find_room_booking_conflict(iso_date, room, address)
+    if conflict:
+        return {
+            "conflict": True,
+            "rooms": conflict["rooms"],
+            "message": conflict["message"],
+        }
+    return {"conflict": False, "message": ""}
 
 @app.post("/api/memos/empty")
 def create_empty_memo(data: EmptyMemoRequest, tg_user: dict = Depends(get_tg_user)):
@@ -961,6 +1052,12 @@ def create_room_memo(data: RoomMemoRequest, tg_user: dict = Depends(get_tg_user)
     if len(purpose) < 2:
         raise HTTPException(status_code=400, detail="Укажите цель бронирования.")
 
+    # Проверка: не забронирован ли уже этот кабинет на эту дату
+    if iso_booking_date:
+        conflict = _find_room_booking_conflict(iso_booking_date, room, address)
+        if conflict:
+            raise HTTPException(status_code=409, detail=conflict["message"])
+
     # Если передано отчество — сохраняем в профиль пользователя
     patr = data.patronymic.strip()
     if patr and patr != (user.get("patronymic") or "").strip():
@@ -1040,6 +1137,8 @@ def create_room_memo(data: RoomMemoRequest, tg_user: dict = Depends(get_tg_user)
                 title=event_name,
                 event_type="booking",
                 location=f"Каб. {room} ({address})",
+                room_numbers=room,
+                address=address,
                 description=memo_note,
                 creator_id=uid,
                 creator_name=f"{user['first_name']} {user['last_name']} ({user['role']})",

@@ -124,12 +124,21 @@ def init_db():
                 title TEXT NOT NULL,
                 event_type TEXT NOT NULL DEFAULT 'event',
                 location TEXT DEFAULT '',
+                room_numbers TEXT DEFAULT '',
+                address TEXT DEFAULT '',
                 description TEXT DEFAULT '',
                 creator_id INTEGER NOT NULL,
                 creator_name TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )
         """)
+
+        cursor.execute("PRAGMA table_info(calendar_events)")
+        ce_cols = [row["name"] for row in cursor.fetchall()]
+        if "room_numbers" not in ce_cols:
+            cursor.execute("ALTER TABLE calendar_events ADD COLUMN room_numbers TEXT DEFAULT ''")
+        if "address" not in ce_cols:
+            cursor.execute("ALTER TABLE calendar_events ADD COLUMN address TEXT DEFAULT ''")
         conn.commit()
     logger.info("База данных SQLite успешно инициализирована.")
 
@@ -567,6 +576,8 @@ def add_calendar_event(
     event_type: str = "event",
     event_time: str = "",
     location: str = "",
+    room_numbers: str = "",
+    address: str = "",
     description: str = "",
     creator_id: int = 0,
     creator_name: str = "",
@@ -575,11 +586,23 @@ def add_calendar_event(
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO calendar_events (event_date, event_time, title, event_type, location, description, creator_id, creator_name, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (event_date, event_time, title, event_type, location, description, creator_id, creator_name, now))
+            INSERT INTO calendar_events (event_date, event_time, title, event_type, location, room_numbers, address, description, creator_id, creator_name, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (event_date, event_time, title, event_type, location, room_numbers, address, description, creator_id, creator_name, now))
         conn.commit()
         return cursor.lastrowid
+
+
+def get_bookings_by_date(event_date: str):
+    """Получить все брони кабинетов на указанную дату (YYYY-MM-DD)"""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT * FROM calendar_events
+            WHERE event_date = ? AND event_type = 'booking'
+            ORDER BY id ASC
+        """, (event_date,))
+        return [dict(r) for r in cursor.fetchall()]
 
 
 def get_calendar_events_in_range(start_date: str | None = None, end_date: str | None = None):

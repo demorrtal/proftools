@@ -101,9 +101,30 @@ def init_db():
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS meetings (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                meeting_date TEXT,
                 meeting_time TEXT NOT NULL,
                 meeting_place TEXT NOT NULL,
                 agenda TEXT NOT NULL,
+                creator_id INTEGER NOT NULL,
+                creator_name TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+
+        cursor.execute("PRAGMA table_info(meetings)")
+        meeting_cols = [row["name"] for row in cursor.fetchall()]
+        if "meeting_date" not in meeting_cols:
+            cursor.execute("ALTER TABLE meetings ADD COLUMN meeting_date TEXT")
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS calendar_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_date TEXT NOT NULL,
+                event_time TEXT DEFAULT '',
+                title TEXT NOT NULL,
+                event_type TEXT NOT NULL DEFAULT 'event',
+                location TEXT DEFAULT '',
+                description TEXT DEFAULT '',
                 creator_id INTEGER NOT NULL,
                 creator_name TEXT NOT NULL,
                 created_at TEXT NOT NULL
@@ -491,17 +512,24 @@ def delete_forum_topic(thread_id: int):
         cursor.execute("DELETE FROM forum_topics WHERE thread_id = ?", (thread_id,))
         conn.commit()
 
-# --- Собрания профбюро (для подтягивания повестки в протокол) ---
+# --- Собрания профбюро (для подтягивания повестки в протокол и отображения в календаре) ---
 
-def save_meeting(meeting_time: str, meeting_place: str, agenda: str, creator_id: int, creator_name: str) -> int:
+def save_meeting(
+    meeting_time: str,
+    meeting_place: str,
+    agenda: str,
+    creator_id: int,
+    creator_name: str,
+    meeting_date: str | None = None,
+) -> int:
     """Сохранить назначенное собрание и его повестку в базу"""
     now = datetime.now().isoformat()
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO meetings (meeting_time, meeting_place, agenda, creator_id, creator_name, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (meeting_time, meeting_place, agenda, creator_id, creator_name, now))
+            INSERT INTO meetings (meeting_date, meeting_time, meeting_place, agenda, creator_id, creator_name, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (meeting_date or "", meeting_time, meeting_place, agenda, creator_id, creator_name, now))
         conn.commit()
         return cursor.lastrowid
 
@@ -514,10 +542,70 @@ def get_latest_meeting():
         return dict(row) if row else None
 
 
-def get_recent_meetings(limit: int = 10):
-    """Получить последние назначенные собрания"""
+def get_recent_meetings(limit: int = 50):
+    """Получить назначенные собрания"""
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM meetings ORDER BY id DESC LIMIT ?", (limit,))
         rows = cursor.fetchall()
         return [dict(row) for row in rows]
+
+
+def delete_meeting(meeting_id: int):
+    """Удалить собрание из базы"""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM meetings WHERE id = ?", (meeting_id,))
+        conn.commit()
+
+
+# --- Календарь событий (ручные события и авто-брони из служебных записок) ---
+
+def add_calendar_event(
+    event_date: str,
+    title: str,
+    event_type: str = "event",
+    event_time: str = "",
+    location: str = "",
+    description: str = "",
+    creator_id: int = 0,
+    creator_name: str = "",
+) -> int:
+    now = datetime.now().isoformat()
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO calendar_events (event_date, event_time, title, event_type, location, description, creator_id, creator_name, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (event_date, event_time, title, event_type, location, description, creator_id, creator_name, now))
+        conn.commit()
+        return cursor.lastrowid
+
+
+def get_calendar_events_in_range(start_date: str | None = None, end_date: str | None = None):
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        if start_date and end_date:
+            cursor.execute("""
+                SELECT * FROM calendar_events
+                WHERE event_date >= ? AND event_date <= ?
+                ORDER BY event_date ASC, event_time ASC, id ASC
+            """, (start_date, end_date))
+        else:
+            cursor.execute("SELECT * FROM calendar_events ORDER BY event_date ASC, event_time ASC, id ASC")
+        return [dict(r) for r in cursor.fetchall()]
+
+
+def get_calendar_event(event_id: int):
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM calendar_events WHERE id = ?", (event_id,))
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+
+def delete_calendar_event(event_id: int):
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM calendar_events WHERE id = ?", (event_id,))
+        conn.commit()

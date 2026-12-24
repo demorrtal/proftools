@@ -4,8 +4,10 @@ import io
 import json
 import logging
 import os
+import re
 import secrets
 import time
+from calendar import monthrange
 from datetime import datetime, timedelta
 from urllib.parse import parse_qsl, quote
 
@@ -232,9 +234,18 @@ class SetActiveTopicRequest(BaseModel):
 
 
 class CreateMeetingRequest(BaseModel):
+    meeting_date: str = ""
     meeting_time: str
     meeting_place: str
     agenda: str
+
+
+class CreateCalendarEventRequest(BaseModel):
+    event_date: str
+    event_time: str = ""
+    title: str
+    location: str = ""
+    description: str = ""
 
 
 class EmptyMemoRequest(BaseModel):
@@ -245,6 +256,7 @@ class EmptyMemoRequest(BaseModel):
 
 class RoomMemoRequest(BaseModel):
     title: str
+    event_name: str = ""
     fio_full: str = ""
     patronymic: str = ""
     room: str
@@ -588,13 +600,185 @@ def extend_task(task_id: int, data: ExtendDeadlineRequest, tg_user: dict = Depen
 
 
 # ==========================================
-# СОБРАНИЯ
+# СОБРАНИЯ И КАЛЕНДАРЬ СОБЫТИЙ
 # ==========================================
+
+def _extract_iso_date(raw: str | None, fallback_year: int | None = None) -> str | None:
+    """Извлекает дату YYYY-MM-DD из строк вида '2026-12-25', '25.12.2026', '25.12.26', '25.12'."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    m_iso = re.search(r"(\d{4})-(\d{2})-(\d{2})", text)
+    if m_iso:
+        try:
+            dt = datetime(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+            return dt.strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    m_ru = re.search(r"(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?", text)
+    if m_ru:
+        day, mon = int(m_ru.group(1)), int(m_ru.group(2))
+        yr_raw = m_ru.group(3)
+        if yr_raw:
+            yr = int(yr_raw)
+            if yr < 100:
+                yr += 2000
+        else:
+            yr = fallback_year or datetime.now().year
+        try:
+            dt = datetime(yr, mon, day)
+            return dt.strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return None
+
+
+def _format_ru_date(iso_date: str) -> str:
+    try:
+        return datetime.strptime(iso_date, "%Y-%m-%d").strftime("%d.%m.%Y")
+    except ValueError:
+        return iso_date
+
+
+@app.get("/api/calendar")
+def get_calendar_month(
+    year: int = Query(default=0),
+    month: int = Query(default=0),
+    tg_user: dict = Depends(get_tg_user),
+):
+    user = _require_registered(tg_user)
+    uid = int(tg_user["id"])
+    role = user["role"]
+    is_admin = role in ADMIN_ROLES
+    can_lead = role in LEADERSHIP_ROLES
+    can_clean = role in CLEANING_ROLES
+
+    now = datetime.now()
+    y = year if 2020 <= year <= 2100 else now.year
+    m = month if 1 <= month <= 12 else now.month
+    last_day = monthrange(y, m)[1]
+    start_iso = f"{y:04d}-{m:02d}-01"
+    end_iso = f"{y:04d}-{m:02d}-{last_day:02d}"
+
+    events = []
+
+    # 1. События из calendar_events (ручные и авто-брони из служебок)
+    for ev in db.get_calendar_events_in_range(start_iso, end_iso):
+        ev_type = ev.get("event_type") or "event"
+        type_label = "Бронь кабинета" if ev_type == "booking" else "Событие"
+        events.append({
+            "uid": f"ce:{ev['id']}",
+            "source_id": ev["id"],
+            "source": "calendar_event",
+            "date": ev["event_date"],
+            "time": ev.get("event_time") or "",
+            "title": ev["title"],
+            "type": ev_type,
+            "type_label": type_label,
+            "location": ev.get("location") or "",
+            "description": ev.get("description") or "",
+            "creator_name": ev.get("creator_name") or "",
+            "can_delete": is_admin or int(ev.get("creator_id") or 0) == uid,
+        })
+
+    # 2. Собрания профбюро
+    for mt in db.get_recent_meetings(limit=200):
+        mt_date = _extract_iso_date(mt.get("meeting_date") or mt.get("meeting_time"))
+        if not mt_date:
+            mt_date = _extract_iso_date(mt.get("created_at"))
+        if mt_date and start_iso <= mt_date <= end_iso:
+            events.append({
+                "uid": f"mt:{mt['id']}",
+                "source_id": mt["id"],
+                "source": "meeting",
+                "date": mt_date,
+                "time": mt.get("meeting_time") or "",
+                "title": "Собрание профбюро",
+                "type": "meeting",
+                "type_label": "Собрание",
+                "location": mt.get("meeting_place") or "",
+                "description": mt.get("agenda") or "",
+                "creator_name": mt.get("creator_name") or "",
+                "can_delete": can_lead,
+            })
+
+    # 3. График уборки
+    for cl in db.get_cleaning_schedule():
+        fallback_yr = None
+        if cl.get("created_at"):
+            try:
+                fallback_yr = int(str(cl["created_at"])[:4])
+            except ValueError:
+                pass
+        cl_date = _extract_iso_date(cl.get("cleaning_date"), fallback_year=fallback_yr)
+        if cl_date and start_iso <= cl_date <= end_iso:
+            events.append({
+                "uid": f"cl:{cl['id']}",
+                "source_id": cl["id"],
+                "source": "cleaning",
+                "date": cl_date,
+                "time": "",
+                "title": cl.get("comment") or "Уборка кабинета",
+                "type": "cleaning",
+                "type_label": "Уборка",
+                "location": "Кабинет ПРОФ.ИСПО",
+                "description": f"Запланированная дата: {cl.get('cleaning_date')}",
+                "creator_name": "",
+                "can_delete": can_clean,
+            })
+
+    events.sort(key=lambda e: (e["date"], e["time"] or "99:99", e["uid"]))
+    return {
+        "year": y,
+        "month": m,
+        "today": now.strftime("%Y-%m-%d"),
+        "events": events,
+    }
+
+
+@app.post("/api/calendar/events")
+def create_calendar_event(data: CreateCalendarEventRequest, tg_user: dict = Depends(get_tg_user)):
+    user = _require_registered(tg_user)
+    uid = int(tg_user["id"])
+
+    iso_date = _extract_iso_date(data.event_date)
+    if not iso_date:
+        raise HTTPException(status_code=400, detail="Укажите корректную дату события.")
+    title = data.title.strip()
+    if len(title) < 2:
+        raise HTTPException(status_code=400, detail="Укажите название события (от 2 символов).")
+
+    creator_name = f"{user['first_name']} {user['last_name']} ({user['role']})"
+    eid = db.add_calendar_event(
+        event_date=iso_date,
+        event_time=data.event_time.strip(),
+        title=title,
+        event_type="event",
+        location=data.location.strip(),
+        description=data.description.strip(),
+        creator_id=uid,
+        creator_name=creator_name,
+    )
+    return {"ok": True, "id": eid, "date": iso_date}
+
+
+@app.delete("/api/calendar/events/{event_id}")
+def delete_calendar_event_endpoint(event_id: int, tg_user: dict = Depends(get_tg_user)):
+    user = _require_registered(tg_user)
+    uid = int(tg_user["id"])
+    ev = db.get_calendar_event(event_id)
+    if not ev:
+        raise HTTPException(status_code=404, detail="Событие не найдено.")
+    if user["role"] not in ADMIN_ROLES and int(ev.get("creator_id") or 0) != uid:
+        raise HTTPException(status_code=403, detail="Удалить событие может его автор или Председатель.")
+    db.delete_calendar_event(event_id)
+    return {"ok": True}
+
 
 @app.get("/api/meetings")
 def get_meetings(tg_user: dict = Depends(get_tg_user)):
     _require_registered(tg_user)
-    meetings = db.get_recent_meetings(limit=10)
+    meetings = db.get_recent_meetings(limit=20)
     return {"meetings": meetings, "latest": meetings[0] if meetings else None}
 
 
@@ -605,23 +789,28 @@ def create_meeting(data: CreateMeetingRequest, tg_user: dict = Depends(get_tg_us
         LEADERSHIP_ROLES,
         "Назначать собрания могут только Председатель и 1-й заместитель.",
     )
-    meeting_time = data.meeting_time.strip()
+    meeting_date_iso = _extract_iso_date(data.meeting_date) or _extract_iso_date(data.meeting_time) or datetime.now().strftime("%Y-%m-%d")
+    meeting_time_raw = data.meeting_time.strip()
     meeting_place = data.meeting_place.strip()
     agenda_raw = data.agenda.strip()
 
-    if len(meeting_time) < 2:
-        raise HTTPException(status_code=400, detail="Укажите время и дату собрания.")
+    if len(meeting_time_raw) < 2:
+        raise HTTPException(status_code=400, detail="Укажите время собрания.")
     if len(meeting_place) < 2:
         raise HTTPException(status_code=400, detail="Укажите место проведения.")
     if len(agenda_raw) < 2:
         raise HTTPException(status_code=400, detail="Укажите повестку дня.")
+
+    date_ru = _format_ru_date(meeting_date_iso)
+    display_time = meeting_time_raw if date_ru in meeting_time_raw else f"{date_ru}, {meeting_time_raw}"
 
     agenda_list = format_agenda_list(agenda_raw)
     creator_name = f"{creator['first_name']} {creator['last_name']}"
     creator_role = creator["role"]
 
     meeting_id = db.save_meeting(
-        meeting_time=meeting_time,
+        meeting_date=meeting_date_iso,
+        meeting_time=display_time,
         meeting_place=meeting_place,
         agenda=agenda_list,
         creator_id=int(tg_user["id"]),
@@ -630,7 +819,7 @@ def create_meeting(data: CreateMeetingRequest, tg_user: dict = Depends(get_tg_us
 
     meeting_msg = (
         "🟩 <b>ОБЩЕЕ СОБРАНИЕ КОМАНДЫ</b>\n\n"
-        f"🟢 <b>Время:</b> {meeting_time}\n"
+        f"🟢 <b>Дата и время:</b> {display_time}\n"
         f"🟢 <b>Место:</b> {meeting_place}\n\n"
         "<b>Повестка дня:</b>\n"
         f"{agenda_list}\n\n"
@@ -641,8 +830,20 @@ def create_meeting(data: CreateMeetingRequest, tg_user: dict = Depends(get_tg_us
     return {
         "ok": True,
         "meeting_id": meeting_id,
+        "meeting_date": meeting_date_iso,
         "agenda": agenda_list,
     }
+
+
+@app.delete("/api/meetings/{meeting_id}")
+def delete_meeting_endpoint(meeting_id: int, tg_user: dict = Depends(get_tg_user)):
+    _require_roles(
+        tg_user,
+        LEADERSHIP_ROLES,
+        "Удалять собрания могут только Председатель и 1-й заместитель.",
+    )
+    db.delete_meeting(meeting_id)
+    return {"ok": True}
 
 
 # ==========================================
@@ -738,9 +939,12 @@ def create_room_memo(data: RoomMemoRequest, tg_user: dict = Depends(get_tg_user)
     uid = int(tg_user["id"])
 
     title = data.title.strip()
+    event_name = data.event_name.strip() or title
     room = data.room.strip()
     address = data.address.strip()
-    target_date = data.target_date.strip()
+    raw_target_date = data.target_date.strip()
+    iso_booking_date = _extract_iso_date(raw_target_date)
+    target_date = _format_ru_date(iso_booking_date) if (iso_booking_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_target_date)) else raw_target_date
     time_range = data.time_range.strip()
     purpose = data.purpose.strip()
 
@@ -825,6 +1029,25 @@ def create_room_memo(data: RoomMemoRequest, tg_user: dict = Depends(get_tg_user)
     )
     notify_memo_recipients(uid, user["role"], result["filename"], result["doc_bytes"], notify_caption)
 
+    # Автоматически добавляем бронь кабинета / мероприятие в календарь событий
+    calendar_added = False
+    if iso_booking_date:
+        try:
+            memo_note = f"Служебная записка{num_part}. {purpose}"
+            db.add_calendar_event(
+                event_date=iso_booking_date,
+                event_time=formatted_time,
+                title=event_name,
+                event_type="booking",
+                location=f"Каб. {room} ({address})",
+                description=memo_note,
+                creator_id=uid,
+                creator_name=f"{user['first_name']} {user['last_name']} ({user['role']})",
+            )
+            calendar_added = True
+        except Exception as ce_err:
+            logger.warning(f"Не удалось добавить бронь в календарь: {ce_err}")
+
     dl_token = _store_temp_doc(uid, result["filename"], result["doc_bytes"])
     return {
         "ok": True,
@@ -837,6 +1060,7 @@ def create_room_memo(data: RoomMemoRequest, tg_user: dict = Depends(get_tg_user)
         "body_text": result.get("body_text", ""),
         "official_role": memos.format_official_role(user["role"]),
         "signature_name": memos.format_signature_from_full_fio(fio_full, user["first_name"], user["last_name"]),
+        "calendar_added": calendar_added,
         "download_token": dl_token,
     }
 
@@ -1215,11 +1439,13 @@ def get_cleaning(tg_user: dict = Depends(get_tg_user)):
 @app.post("/api/cleaning")
 def add_cleaning(data: CleaningDateRequest, tg_user: dict = Depends(get_tg_user)):
     _require_roles(tg_user, CLEANING_ROLES, "Управлять графиком уборки могут только Председатель и Завхоз.")
-    cleaning_date = data.cleaning_date.strip()
-    if not cleaning_date:
+    raw_date = data.cleaning_date.strip()
+    if not raw_date:
         raise HTTPException(status_code=400, detail="Укажите дату уборки.")
-    cid = db.add_cleaning_date(cleaning_date, data.comment.strip())
-    return {"ok": True, "id": cid}
+    iso_d = _extract_iso_date(raw_date)
+    stored_date = _format_ru_date(iso_d) if (iso_d and re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_date)) else raw_date
+    cid = db.add_cleaning_date(stored_date, data.comment.strip())
+    return {"ok": True, "id": cid, "date": iso_d or stored_date}
 
 
 @app.delete("/api/cleaning/{item_id}")

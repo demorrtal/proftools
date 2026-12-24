@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Raleway:ital,wght@0,200;0,300;0,400;0,600;0,800;0,900;1,200;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=13">
+  <link rel="stylesheet" href="./styles.css?v=14">
 </head>
 <body>
   <!-- Фирменная лёгкая текстура шума (Гайдлайн 2026, стр. 25) -->
@@ -97,7 +97,12 @@
             <!-- Форма: Бронь кабинета -->
             <form id="roomMemoForm" class="form-stack">
               <div class="form-group">
-                <label class="form-label">Название (в таблицу и имя файла)</label>
+                <label class="form-label">Название мероприятия (отобразится в календаре)</label>
+                <input type="text" id="roomMemoEventName" class="form-input" placeholder="Например: Собрание медиа-отдела, Собрание ивент-отдела, Квиз" required>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">Название служебной записки (в таблицу и имя файла)</label>
                 <input type="text" id="roomMemoTitle" class="form-input" placeholder="Например: Собрание ивента" required>
               </div>
 
@@ -108,7 +113,7 @@
                 </div>
                 <div class="form-group">
                   <label class="form-label">На какую дату</label>
-                  <input type="text" id="roomMemoDate" class="form-input" placeholder="15.12.2026" required>
+                  <input type="date" id="roomMemoDate" class="form-input" required>
                 </div>
               </div>
 
@@ -283,32 +288,63 @@
         </div>
       </section>
 
-      <!-- 3. СОБРАНИЯ И УБОРКА -->
+      <!-- 3. КАЛЕНДАРЬ СОБЫТИЙ (собрания, брони из служебок, уборка, ручные события) -->
       <section id="tab-events" class="tab-pane">
         <div class="page-head">
           <div>
-            <div class="breadcrumb">проф.испо &gt; события</div>
+            <div class="breadcrumb">проф.испо &gt; календарь</div>
             <h1 class="page-title">СОБЫТИЯ</h1>
           </div>
+          <button id="calTodayBtn" class="btn btn-sm btn-secondary">Сегодня</button>
         </div>
 
-        <div class="card">
-          <div class="card-header-row">
-            <h2 class="card-title">СОБРАНИЯ</h2>
-            <button id="openMeetingModalBtn" class="btn btn-sm btn-primary leadership-only hidden">+ Назначить</button>
+        <!-- Кнопки действий -->
+        <div class="events-actions-bar">
+          <button id="openEventModalBtn" class="btn btn-sm btn-primary">+ Добавить событие</button>
+          <button id="openMeetingModalBtn" class="btn btn-sm btn-secondary leadership-only hidden">Назначить собрание</button>
+          <button id="openCleaningModalBtn" class="btn btn-sm btn-secondary cleaning-only hidden">Дата уборки</button>
+        </div>
+
+        <!-- Интерактивный календарь (месяцы и будущие годы) -->
+        <div class="card calendar-card">
+          <div class="cal-header">
+            <button type="button" id="calPrevMonthBtn" class="cal-nav-btn" aria-label="Предыдущий месяц">‹</button>
+            <div class="cal-title-group">
+              <div id="calMonthTitle" class="cal-month-title">ДЕКАБРЬ 2026</div>
+              <div class="cal-year-nav">
+                <button type="button" id="calPrevYearBtn" class="btn-link cal-yr-btn">−1 год</button>
+                <span class="hint-text">·</span>
+                <button type="button" id="calNextYearBtn" class="btn-link cal-yr-btn">+1 год</button>
+              </div>
+            </div>
+            <button type="button" id="calNextMonthBtn" class="cal-nav-btn" aria-label="Следующий месяц">›</button>
           </div>
-          <div id="meetingsList" class="stack-list">
-            <div class="empty-state">Загрузка собраний…</div>
+
+          <div class="cal-weekdays">
+            <span>ПН</span><span>ВТ</span><span>СР</span><span>ЧТ</span><span>ПТ</span><span>СБ</span><span>ВС</span>
+          </div>
+
+          <div id="calendarGrid" class="cal-grid"></div>
+
+          <div class="cal-legend">
+            <span class="leg-item"><i class="leg-dot leg-meeting"></i>Собрание</span>
+            <span class="leg-item"><i class="leg-dot leg-booking"></i>Бронь</span>
+            <span class="leg-item"><i class="leg-dot leg-cleaning"></i>Уборка</span>
+            <span class="leg-item"><i class="leg-dot leg-event"></i>Событие</span>
           </div>
         </div>
 
+        <!-- События выбранного дня / всего месяца -->
         <div class="card">
           <div class="card-header-row">
-            <h2 class="card-title">ГРАФИК УБОРКИ</h2>
-            <button id="openCleaningModalBtn" class="btn btn-sm btn-primary cleaning-only hidden">+ Дата</button>
+            <div class="filter-bar" id="calViewSwitch">
+              <button type="button" class="filter-pill active" data-cal-view="day" id="calDayTabBtn">Выбранный день</button>
+              <button type="button" class="filter-pill" data-cal-view="month" id="calMonthTabBtn">Весь месяц</button>
+            </div>
+            <button type="button" id="addEventOnSelectedDayBtn" class="btn-link">+ На этот день</button>
           </div>
-          <div id="cleaningList" class="stack-list">
-            <div class="empty-state">Загрузка графика…</div>
+          <div id="calendarEventsList" class="stack-list">
+            <div class="empty-state">Загрузка календаря…</div>
           </div>
         </div>
       </section>
@@ -523,6 +559,41 @@
       </div>
     </div>
 
+    <!-- MODAL: Добавить событие (доступно всем членам профбюро) -->
+    <div id="eventModal" class="modal-overlay">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h2 class="modal-title">ДОБАВИТЬ СОБЫТИЕ</h2>
+          <button class="modal-close" data-close-modal="eventModal">✕</button>
+        </div>
+        <form id="eventForm" class="form-stack">
+          <div class="form-group">
+            <label class="form-label">Название события / мероприятия</label>
+            <input type="text" id="newEventTitle" class="form-input" placeholder="Например: Репетиция, Встреча актива" required>
+          </div>
+          <div class="form-row-2">
+            <div class="form-group">
+              <label class="form-label">Дата</label>
+              <input type="date" id="newEventDate" class="form-input" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Время (необязательно)</label>
+              <input type="text" id="newEventTime" class="form-input" placeholder="17:00–19:00">
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Кабинет / место (необязательно)</label>
+            <input type="text" id="newEventLocation" class="form-input" placeholder="Например: Каб. 257">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Комментарий (необязательно)</label>
+            <textarea id="newEventDesc" class="form-input" rows="3" placeholder="Краткие подробности…"></textarea>
+          </div>
+          <button type="submit" id="submitEventBtn" class="btn btn-primary btn-block">Добавить в календарь</button>
+        </form>
+      </div>
+    </div>
+
     <!-- MODAL: Назначить собрание -->
     <div id="meetingModal" class="modal-overlay">
       <div class="modal-sheet">
@@ -531,9 +602,15 @@
           <button class="modal-close" data-close-modal="meetingModal">✕</button>
         </div>
         <form id="meetingForm" class="form-stack">
-          <div class="form-group">
-            <label class="form-label">Дата и время</label>
-            <input type="text" id="meetingTimeInput" class="form-input" placeholder="Например: 25.12 (среда) в 17:30" required>
+          <div class="form-row-2">
+            <div class="form-group">
+              <label class="form-label">Дата собрания</label>
+              <input type="date" id="meetingDateInput" class="form-input" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Время</label>
+              <input type="text" id="meetingTimeInput" class="form-input" placeholder="17:30" required>
+            </div>
           </div>
           <div class="form-group">
             <label class="form-label">Место проведения</label>
@@ -552,19 +629,19 @@
     <div id="cleaningModal" class="modal-overlay">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title">НОВАЯ ДАТА УБОРКИ</h2>
+          <h2 class="modal-title">ДАТА УБОРКИ</h2>
           <button class="modal-close" data-close-modal="cleaningModal">✕</button>
         </div>
         <form id="cleaningForm" class="form-stack">
           <div class="form-group">
             <label class="form-label">Дата</label>
-            <input type="text" id="newCleaningDateInput" class="form-input" placeholder="Например: 28.12.2026" required>
+            <input type="date" id="newCleaningDateInput" class="form-input" required>
           </div>
           <div class="form-group">
             <label class="form-label">Комментарий (необязательно)</label>
             <input type="text" id="newCleaningCommentInput" class="form-input" placeholder="Например: Генеральная уборка">
           </div>
-          <button type="submit" id="submitCleaningBtn" class="btn btn-primary btn-block">Добавить</button>
+          <button type="submit" id="submitCleaningBtn" class="btn btn-primary btn-block">Добавить в календарь</button>
         </form>
       </div>
     </div>
@@ -585,7 +662,7 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script>window.APP_UI_VERSION = "13";</script>
-  <script src="./app.js?v=13"></script>
+  <script>window.APP_UI_VERSION = "14";</script>
+  <script src="./app.js?v=14"></script>
 </body>
 </html>

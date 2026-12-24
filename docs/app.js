@@ -29,6 +29,12 @@
     lastProtoPreview: null,
     lastMemoPreview: null,
     latestMeeting: null,
+    calYear: new Date().getFullYear(),
+    calMonth: new Date().getMonth() + 1,
+    calToday: "",
+    calSelectedDate: "",
+    calView: "day",
+    calEvents: [],
   };
 
   // --- Helpers ---
@@ -349,62 +355,155 @@
     container.innerHTML = chips.join("");
   }
 
-  // --- Meetings & Cleaning ---
-  async function loadMeetings() {
-    const container = $("meetingsList");
-    try {
-      const data = await apiRequest("/api/meetings");
-      const meetings = data.meetings || [];
-      state.latestMeeting = data.latest || null;
-      if (!meetings.length) {
-        container.innerHTML = `<div class="empty-state">Собрания ещё не назначались.</div>`;
-        return;
-      }
-      container.innerHTML = meetings
-        .slice(0, 5)
-        .map(
-          (m) => `
-          <div class="item-row-col">
-            <div class="item-title">${esc(m.meeting_time)} — ${esc(m.meeting_place)}</div>
-            <div class="item-sub">${esc(m.agenda)}</div>
-            <div class="item-sub">Организатор: ${esc(m.creator_name)}</div>
-          </div>
-        `
-        )
-        .join("");
-    } catch (err) {
-      container.innerHTML = `<div class="empty-state">Ошибка: ${esc(err.message)}</div>`;
+  // --- Calendar (Unified Events, Meetings, Room Bookings, Cleaning) ---
+  const MONTHS_NOM = [
+    "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+    "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
+  ];
+
+  function toIsoDateLocal(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function formatIsoToRu(iso) {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || "";
+    const [y, m, d] = iso.split("-");
+    return `${d}.${m}.${y}`;
+  }
+
+  function initCalendarDefaults() {
+    const now = new Date();
+    state.calYear = now.getFullYear();
+    state.calMonth = now.getMonth() + 1;
+    state.calToday = toIsoDateLocal(now);
+    if (!state.calSelectedDate) {
+      state.calSelectedDate = state.calToday;
+    }
+    if ($("roomMemoDate") && !$("roomMemoDate").value) {
+      $("roomMemoDate").value = state.calToday;
     }
   }
 
-  async function loadCleaning() {
-    const container = $("cleaningList");
+  async function loadCalendar() {
+    const grid = $("calendarGrid");
+    const list = $("calendarEventsList");
+    if (!grid || !list) return;
+
+    $("calMonthTitle").textContent = `${MONTHS_NOM[state.calMonth - 1]} ${state.calYear}`;
     try {
-      const data = await apiRequest("/api/cleaning");
-      const dates = data.dates || [];
-      if (!dates.length) {
-        container.innerHTML = `<div class="empty-state">Даты уборки пока не запланированы.</div>`;
-        return;
-      }
-      container.innerHTML = dates
-        .map((d) => {
-          const delBtn = state.permissions.can_clean
-            ? `<button class="btn btn-sm btn-danger" data-del-clean="${d.id}">Удалить</button>`
-            : "";
-          return `
-            <div class="item-row">
-              <div>
-                <div class="item-title">${esc(d.cleaning_date)}</div>
-                ${d.comment ? `<div class="item-sub">${esc(d.comment)}</div>` : ""}
-              </div>
+      const data = await apiRequest(`/api/calendar?year=${state.calYear}&month=${state.calMonth}`);
+      state.calEvents = data.events || [];
+      if (data.today) state.calToday = data.today;
+      if (!state.calSelectedDate) state.calSelectedDate = state.calToday;
+      renderCalendarGrid();
+      renderCalendarEventsList();
+    } catch (err) {
+      list.innerHTML = `<div class="empty-state">Ошибка: ${esc(err.message)}</div>`;
+    }
+  }
+
+  function renderCalendarGrid() {
+    const grid = $("calendarGrid");
+    if (!grid) return;
+
+    const byDate = {};
+    for (const ev of state.calEvents) {
+      if (!byDate[ev.date]) byDate[ev.date] = [];
+      byDate[ev.date].push(ev);
+    }
+
+    const firstDay = new Date(state.calYear, state.calMonth - 1, 1);
+    const daysInMonth = new Date(state.calYear, state.calMonth, 0).getDate();
+    // Понедельник = 0 ... Воскресенье = 6
+    const startOffset = (firstDay.getDay() + 6) % 7;
+
+    const cells = [];
+    for (let i = 0; i < startOffset; i++) {
+      cells.push(`<div class="cal-cell empty"></div>`);
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const iso = `${state.calYear}-${String(state.calMonth).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const dayEvents = byDate[iso] || [];
+      const types = [...new Set(dayEvents.map((e) => e.type))].slice(0, 4);
+      const isToday = iso === state.calToday;
+      const isSel = iso === state.calSelectedDate;
+      const cls = [
+        "cal-cell",
+        isToday ? "today" : "",
+        isSel ? "selected" : "",
+        dayEvents.length ? "has-events" : "",
+      ].filter(Boolean).join(" ");
+
+      const dotsHtml = types.map((t) => `<span class="cal-dot dot-${esc(t)}"></span>`).join("");
+      cells.push(`
+        <button type="button" class="${cls}" data-cal-date="${iso}">
+          <span class="cal-day-num">${day}</span>
+          <span class="cal-dots">${dotsHtml}</span>
+        </button>
+      `);
+    }
+
+    grid.innerHTML = cells.join("");
+
+    // Обновляем подписи вкладок «Выбранный день» / «Весь месяц»
+    const selShort = state.calSelectedDate ? formatIsoToRu(state.calSelectedDate).slice(0, 5) : "день";
+    const dayCount = (byDate[state.calSelectedDate] || []).length;
+    $("calDayTabBtn").textContent = `День ${selShort} (${dayCount})`;
+    $("calMonthTabBtn").textContent = `Весь месяц (${state.calEvents.length})`;
+  }
+
+  function renderCalendarEventsList() {
+    const list = $("calendarEventsList");
+    if (!list) return;
+
+    const shown =
+      state.calView === "month"
+        ? state.calEvents
+        : state.calEvents.filter((e) => e.date === state.calSelectedDate);
+
+    if (!shown.length) {
+      const msg =
+        state.calView === "month"
+          ? `В месяце ${MONTHS_NOM[state.calMonth - 1].toLowerCase()} ${state.calYear} событий пока нет.`
+          : `На ${formatIsoToRu(state.calSelectedDate)} событий нет.`;
+      list.innerHTML = `<div class="empty-state">${esc(msg)}</div>`;
+      return;
+    }
+
+    list.innerHTML = shown
+      .map((ev) => {
+        const delBtn = ev.can_delete
+          ? `<button type="button" class="btn btn-sm btn-danger" data-del-cal-source="${esc(ev.source)}" data-del-cal-id="${ev.source_id}">Удалить</button>`
+          : "";
+        const dateTimeStr = [formatIsoToRu(ev.date), ev.time].filter(Boolean).join(" · ");
+        return `
+          <div class="cal-event-card ev-${esc(ev.type)}">
+            <div class="cal-event-head">
+              <span class="cal-type-badge">${esc(ev.type_label)}</span>
+              <span class="cal-event-date-tag">${esc(dateTimeStr)}</span>
+            </div>
+            <div class="item-title">${esc(ev.title)}</div>
+            ${ev.location ? `<div class="item-sub">Место / кабинет: <b>${esc(ev.location)}</b></div>` : ""}
+            ${ev.description ? `<div class="item-sub">${esc(ev.description)}</div>` : ""}
+            <div class="card-header-row">
+              <span class="item-sub">${ev.creator_name ? esc(ev.creator_name) : ""}</span>
               ${delBtn}
             </div>
-          `;
-        })
-        .join("");
-    } catch (err) {
-      container.innerHTML = `<div class="empty-state">Ошибка: ${esc(err.message)}</div>`;
-    }
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  async function loadLatestMeetingOnly() {
+    try {
+      const data = await apiRequest("/api/meetings");
+      state.latestMeeting = data.latest || null;
+    } catch (_) {}
   }
 
   // --- Team ---
@@ -881,7 +980,7 @@
   async function refreshAllData() {
     const ok = await loadMe();
     if (!ok) return;
-    await Promise.all([loadTasks(), loadMeetings(), loadCleaning(), loadTeam(), loadTopics(), loadProtocolContext()]);
+    await Promise.all([loadTasks(), loadCalendar(), loadLatestMeetingOnly(), loadTeam(), loadTopics(), loadProtocolContext()]);
   }
 
   // --- Event Listeners ---
@@ -1150,7 +1249,8 @@
       const fioFull = [u.last_name, u.first_name, u.patronymic].filter(Boolean).join(" ").trim();
       const room = $("roomMemoRoom").value.trim() || "___";
       const address = $("roomMemoAddress").value.trim() || "пр. Энгельса, 23";
-      const targetDate = $("roomMemoDate").value.trim() || "___";
+      const rawDate = $("roomMemoDate").value.trim();
+      const targetDate = rawDate ? formatIsoToRu(rawDate) : "___";
       const timeRaw = $("roomMemoTime").value.trim() || "___";
       const timeFmt = /^(\d{1,2}[:.]\d{2})\s*[-–—]\s*(\d{1,2}[:.]\d{2})$/.test(timeRaw)
         ? timeRaw.replace(/^(\d{1,2})[:.](\d{2})\s*[-–—]\s*(\d{1,2})[:.](\d{2})$/, "с $1:$2 до $3:$4")
@@ -1184,6 +1284,7 @@
         const res = await apiRequest("/api/memos/room", {
           method: "POST",
           body: JSON.stringify({
+            event_name: $("roomMemoEventName").value.trim(),
             title: $("roomMemoTitle").value.trim(),
             room: $("roomMemoRoom").value.trim(),
             address: $("roomMemoAddress").value.trim(),
@@ -1194,9 +1295,12 @@
         });
         haptic("success");
         state.lastMemoPreview = res;
-        showDocResult($("memoResultBox"), res, "Служебная записка готова и отправлена в чат.", () => openMemoPreview(res));
+        const msg = res.calendar_added
+          ? "Служебная записка готова, отправлена в чат и добавлена в календарь."
+          : "Служебная записка готова и отправлена в чат.";
+        showDocResult($("memoResultBox"), res, msg, () => openMemoPreview(res));
         showToast("Служебная записка создана", "success");
-        await loadMe();
+        await Promise.all([loadMe(), loadCalendar()]);
       } catch (err) {
         haptic("error");
         showToast(err.message, "error");
@@ -1579,26 +1683,88 @@
       runTranscriptAiParse();
     });
 
-    // Meetings modal
-    $("openMeetingModalBtn").addEventListener("click", () => openModal("meetingModal"));
-    $("meetingForm").addEventListener("submit", async (e) => {
+    // Calendar navigation & day selection
+    function jumpCalendarMonth(deltaMonths) {
+      const d = new Date(state.calYear, state.calMonth - 1 + deltaMonths, 1);
+      state.calYear = d.getFullYear();
+      state.calMonth = d.getMonth() + 1;
+      state.calSelectedDate = toIsoDateLocal(d);
+      loadCalendar();
+    }
+
+    $("calPrevMonthBtn").addEventListener("click", () => { haptic("light"); jumpCalendarMonth(-1); });
+    $("calNextMonthBtn").addEventListener("click", () => { haptic("light"); jumpCalendarMonth(1); });
+    $("calPrevYearBtn").addEventListener("click", () => { haptic("light"); jumpCalendarMonth(-12); });
+    $("calNextYearBtn").addEventListener("click", () => { haptic("light"); jumpCalendarMonth(12); });
+    $("calTodayBtn").addEventListener("click", () => {
+      haptic("light");
+      const now = new Date();
+      state.calYear = now.getFullYear();
+      state.calMonth = now.getMonth() + 1;
+      state.calSelectedDate = toIsoDateLocal(now);
+      state.calView = "day";
+      document.querySelectorAll("#calViewSwitch .filter-pill").forEach((b) =>
+        b.classList.toggle("active", b.dataset.calView === "day")
+      );
+      loadCalendar();
+    });
+
+    $("calendarGrid").addEventListener("click", (e) => {
+      const cell = e.target.closest("[data-cal-date]");
+      if (!cell) return;
+      haptic("light");
+      state.calSelectedDate = cell.dataset.calDate;
+      state.calView = "day";
+      document.querySelectorAll("#calViewSwitch .filter-pill").forEach((b) =>
+        b.classList.toggle("active", b.dataset.calView === "day")
+      );
+      renderCalendarGrid();
+      renderCalendarEventsList();
+    });
+
+    $("calViewSwitch").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-cal-view]");
+      if (!btn) return;
+      haptic("light");
+      state.calView = btn.dataset.calView;
+      document.querySelectorAll("#calViewSwitch .filter-pill").forEach((b) => b.classList.toggle("active", b === btn));
+      renderCalendarEventsList();
+    });
+
+    // Add general event (for ALL profburo members)
+    function openNewEventModal(prefillDate) {
+      $("eventForm").reset();
+      $("newEventDate").value = prefillDate || state.calSelectedDate || state.calToday;
+      openModal("eventModal");
+    }
+    $("openEventModalBtn").addEventListener("click", () => openNewEventModal());
+    $("addEventOnSelectedDayBtn").addEventListener("click", () => openNewEventModal(state.calSelectedDate));
+
+    $("eventForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const btn = $("submitMeetingBtn");
+      const btn = $("submitEventBtn");
       btn.disabled = true;
       try {
-        await apiRequest("/api/meetings", {
+        const res = await apiRequest("/api/calendar/events", {
           method: "POST",
           body: JSON.stringify({
-            meeting_time: $("meetingTimeInput").value.trim(),
-            meeting_place: $("meetingPlaceInput").value.trim(),
-            agenda: $("meetingAgendaInput").value.trim(),
+            title: $("newEventTitle").value.trim(),
+            event_date: $("newEventDate").value,
+            event_time: $("newEventTime").value.trim(),
+            location: $("newEventLocation").value.trim(),
+            description: $("newEventDesc").value.trim(),
           }),
         });
         haptic("success");
-        closeModal("meetingModal");
-        $("meetingForm").reset();
-        showToast("Собрание опубликовано!", "success");
-        await loadMeetings();
+        closeModal("eventModal");
+        if (res.date && /^\d{4}-\d{2}-\d{2}$/.test(res.date)) {
+          const [y, m] = res.date.split("-").map(Number);
+          state.calYear = y;
+          state.calMonth = m;
+          state.calSelectedDate = res.date;
+        }
+        showToast("Событие добавлено в календарь", "success");
+        await loadCalendar();
       } catch (err) {
         haptic("error");
         showToast(err.message, "error");
@@ -1607,14 +1773,81 @@
       }
     });
 
-    // Cleaning modal & delete
-    $("openCleaningModalBtn").addEventListener("click", () => openModal("cleaningModal"));
+    // Delete event from unified calendar list
+    $("calendarEventsList").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-del-cal-source]");
+      if (!btn) return;
+      const src = btn.dataset.delCalSource;
+      const id = Number(btn.dataset.delCalId);
+      if (!confirm("Удалить это событие из календаря?")) return;
+      try {
+        if (src === "calendar_event") {
+          await apiRequest(`/api/calendar/events/${id}`, { method: "DELETE" });
+        } else if (src === "meeting") {
+          await apiRequest(`/api/meetings/${id}`, { method: "DELETE" });
+        } else if (src === "cleaning") {
+          await apiRequest(`/api/cleaning/${id}`, { method: "DELETE" });
+        }
+        haptic("success");
+        showToast("Удалено из календаря", "success");
+        await Promise.all([loadCalendar(), loadLatestMeetingOnly()]);
+      } catch (err) {
+        haptic("error");
+        showToast(err.message, "error");
+      }
+    });
+
+    // Meetings modal
+    $("openMeetingModalBtn").addEventListener("click", () => {
+      $("meetingForm").reset();
+      $("meetingDateInput").value = state.calSelectedDate || state.calToday;
+      openModal("meetingModal");
+    });
+    $("meetingForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = $("submitMeetingBtn");
+      btn.disabled = true;
+      try {
+        const res = await apiRequest("/api/meetings", {
+          method: "POST",
+          body: JSON.stringify({
+            meeting_date: $("meetingDateInput").value,
+            meeting_time: $("meetingTimeInput").value.trim(),
+            meeting_place: $("meetingPlaceInput").value.trim(),
+            agenda: $("meetingAgendaInput").value.trim(),
+          }),
+        });
+        haptic("success");
+        closeModal("meetingModal");
+        $("meetingForm").reset();
+        if (res.meeting_date && /^\d{4}-\d{2}-\d{2}$/.test(res.meeting_date)) {
+          const [y, m] = res.meeting_date.split("-").map(Number);
+          state.calYear = y;
+          state.calMonth = m;
+          state.calSelectedDate = res.meeting_date;
+        }
+        showToast("Собрание опубликовано и добавлено в календарь", "success");
+        await Promise.all([loadCalendar(), loadLatestMeetingOnly()]);
+      } catch (err) {
+        haptic("error");
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Cleaning modal
+    $("openCleaningModalBtn").addEventListener("click", () => {
+      $("cleaningForm").reset();
+      $("newCleaningDateInput").value = state.calSelectedDate || state.calToday;
+      openModal("cleaningModal");
+    });
     $("cleaningForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = $("submitCleaningBtn");
       btn.disabled = true;
       try {
-        await apiRequest("/api/cleaning", {
+        const res = await apiRequest("/api/cleaning", {
           method: "POST",
           body: JSON.stringify({
             cleaning_date: $("newCleaningDateInput").value.trim(),
@@ -1624,29 +1857,19 @@
         haptic("success");
         closeModal("cleaningModal");
         $("cleaningForm").reset();
-        showToast("Дата уборки добавлена!", "success");
-        await loadCleaning();
+        if (res.date && /^\d{4}-\d{2}-\d{2}$/.test(res.date)) {
+          const [y, m] = res.date.split("-").map(Number);
+          state.calYear = y;
+          state.calMonth = m;
+          state.calSelectedDate = res.date;
+        }
+        showToast("Дата уборки добавлена в календарь", "success");
+        await loadCalendar();
       } catch (err) {
         haptic("error");
         showToast(err.message, "error");
       } finally {
         btn.disabled = false;
-      }
-    });
-
-    $("cleaningList").addEventListener("click", async (e) => {
-      const btn = e.target.closest("[data-del-clean]");
-      if (!btn) return;
-      if (!confirm("Удалить эту дату из графика уборки?")) return;
-      const cid = Number(btn.dataset.delClean);
-      try {
-        await apiRequest(`/api/cleaning/${cid}`, { method: "DELETE" });
-        haptic("success");
-        showToast("Дата удалена", "success");
-        await loadCleaning();
-      } catch (err) {
-        haptic("error");
-        showToast(err.message, "error");
       }
     });
 
@@ -1836,6 +2059,7 @@
     }
   }
 
+  initCalendarDefaults();
   bindEvents();
   init();
 })();

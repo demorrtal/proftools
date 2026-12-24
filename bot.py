@@ -99,7 +99,7 @@ def format_agenda_list(raw_text: str) -> str:
 def notify_memo_recipients(author_user_id: int, author_role: str, filename: str, doc_bytes: bytes, caption: str):
     """Отправляет копию созданной служебной записки Председателю, 1-му заместителю и Секретарю (без дублей).
     Если служебку создал сам Председатель — никому уведомления не отправляются."""
-    if author_role == "Председатель":
+    if author_role in ADMIN_ROLES:
         return
     recipients = db.get_users_by_roles(MEMO_NOTIFY_ROLES)
     notified_ids = {author_user_id}

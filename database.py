@@ -3,7 +3,7 @@ import sqlite3
 import json
 import logging
 from datetime import datetime
-from config import DATABASE_PATH
+from config import DATABASE_PATH, ROLE_RENAME_MAP
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +139,27 @@ def init_db():
             cursor.execute("ALTER TABLE calendar_events ADD COLUMN room_numbers TEXT DEFAULT ''")
         if "address" not in ce_cols:
             cursor.execute("ALTER TABLE calendar_events ADD COLUMN address TEXT DEFAULT ''")
+
+        # Идемпотентная миграция названий должностей в users и tasks
+        for old_role, new_role in ROLE_RENAME_MAP.items():
+            cursor.execute("UPDATE users SET role = ? WHERE role = ?", (new_role, old_role))
+
+        task_rows = cursor.execute("SELECT id, target_roles FROM tasks").fetchall()
+        for row in task_rows:
+            raw_roles = row["target_roles"]
+            if not raw_roles:
+                continue
+            try:
+                parsed = json.loads(raw_roles)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(parsed, list):
+                updated = [ROLE_RENAME_MAP.get(r, r) for r in parsed]
+                if updated != parsed:
+                    cursor.execute(
+                        "UPDATE tasks SET target_roles = ? WHERE id = ?",
+                        (json.dumps(updated, ensure_ascii=False), row["id"]),
+                    )
         conn.commit()
     logger.info("База данных SQLite успешно инициализирована.")
 

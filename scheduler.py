@@ -2,7 +2,7 @@ import logging
 import time
 from datetime import datetime, timedelta
 import database as db
-from config import GENERAL_CHAT_ID, GENERAL_TOPIC_ID
+from config import ADMIN_ROLES, GENERAL_CHAT_ID, GENERAL_TOPIC_ID
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ def send_notification(bot, target_roles: list[str] | str, text: str):
 
 def notify_chairmen(bot, text: str):
     """Оповещение Председателя о нарушении сроков"""
-    chairmen = db.get_users_by_role("Председатель")
+    chairmen = db.get_users_by_roles(ADMIN_ROLES)
     for u in chairmen:
         try:
             bot.send_message(chat_id=u["user_id"], text=text, parse_mode="HTML")

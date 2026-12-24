@@ -732,8 +732,8 @@
     const validDt = isNaN(dt.getTime()) ? new Date() : dt;
     const dateLine = `№${num} от ${validDt.getDate()} ${MONTHS_RU[validDt.getMonth()]} ${validDt.getFullYear()} г.`;
 
-    const chairman = state.protoMembers.find((m) => m.role === "Председатель");
-    const secretary = state.protoMembers.find((m) => m.role === "Секретарь");
+    const chairman = state.protoMembers.find((m) => m.role === "Председатель ПРОФ.ИСПО" || m.role === "Председатель");
+    const secretary = state.protoMembers.find((m) => m.role === "Секретарь ПРОФ.ИСПО" || m.role === "Секретарь");
     const chairShort = chairman ? chairman.initials_surname : "О.А. Соколенко";
     const chairSpaced = chairman
       ? `${(chairman.first_name || "О")[0]}. ${chairman.patronymic ? chairman.patronymic[0] + ". " : ""}${chairman.last_name}`

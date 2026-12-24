@@ -468,8 +468,8 @@ def build_protocol_from_template(
     sorted_team = sort_team_by_roles(team_members)
 
     # Определяем Председателя и Секретаря из актуальной БД
-    chairman_user = next((u for u in sorted_team if u.get("role") == "Председатель"), None)
-    secretary_user = next((u for u in sorted_team if u.get("role") == "Секретарь"), None)
+    chairman_user = next((u for u in sorted_team if u.get("role") == "Председатель ПРОФ.ИСПО"), None)
+    secretary_user = next((u for u in sorted_team if u.get("role") == "Секретарь ПРОФ.ИСПО"), None)
 
     chairman_short = format_initials_surname(chairman_user) if chairman_user else "О.А. Соколенко"
     chairman_spaced = format_spaced_initials_surname(chairman_user) if chairman_user else "О. А. Соколенко"

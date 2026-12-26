@@ -129,6 +129,15 @@
     if (!state.apiBase) {
       throw new Error("Не задан адрес API-сервера. Откройте приложение через кнопку в Telegram-боте.");
     }
+    const method = (options.method || "GET").toUpperCase();
+    const isGet = method === "GET";
+    const isLongAi =
+      path.startsWith("/api/protocols/from-transcript") ||
+      path.startsWith("/api/protocols/from-agenda");
+    const timeoutMs = options.timeoutMs || (isLongAi ? 150000 : 15000);
+    const maxRetries = isGet ? 2 : 0;
+    const retryDelays = [600, 1500];
+
     const headers = { ...(options.headers || {}) };
     if (state.initData) {
       headers["X-Telegram-Init-Data"] = state.initData;
@@ -137,20 +146,48 @@
       headers["Content-Type"] = "application/json";
     }
 
-    const resp = await fetch(`${state.apiBase}${path}`, {
-      ...options,
-      headers,
-    });
+    const fetchOpts = { ...options };
+    delete fetchOpts.timeoutMs;
 
-    let data = null;
-    try {
-      data = await resp.json();
-    } catch (_) {}
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let resp = null;
+      try {
+        resp = await fetch(`${state.apiBase}${path}`, {
+          ...fetchOpts,
+          headers,
+          signal: controller.signal,
+        });
+      } catch (fetchErr) {
+        clearTimeout(timer);
+        const isAbort = fetchErr?.name === "AbortError";
+        const isNet = isAbort || fetchErr instanceof TypeError;
+        if (isNet && attempt < maxRetries) {
+          await new Promise((r) => setTimeout(r, retryDelays[attempt] || 1000));
+          continue;
+        }
+        const msg = isAbort
+          ? "Превышено время ожидания ответа от сервера."
+          : "Не удалось установить соединение с сервером API.";
+        const err = new Error(fetchErr?.message ? `${msg} (${fetchErr.message})` : msg);
+        err.isNetworkError = true;
+        err.cause = fetchErr;
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
 
-    if (!resp.ok) {
-      throw new Error(data?.detail || `Ошибка сервера (HTTP ${resp.status})`);
+      let data = null;
+      try {
+        data = await resp.json();
+      } catch (_) {}
+
+      if (!resp.ok) {
+        throw new Error(data?.detail || `Ошибка сервера (HTTP ${resp.status})`);
+      }
+      return data;
     }
-    return data;
   }
 
   function showFatal(title, text) {
@@ -188,7 +225,11 @@
   function checkAutoUpdate(serverVersion) {
     const sv = String(serverVersion || "").trim();
     const lv = String(window.APP_UI_VERSION || "").trim();
-    if (!sv || !lv || sv === lv) return false;
+    if (!sv || !lv) return false;
+    const svNum = parseInt(sv, 10);
+    const lvNum = parseInt(lv, 10);
+    const shouldUpdate = !isNaN(svNum) && !isNaN(lvNum) ? svNum > lvNum : sv !== lv;
+    if (!shouldUpdate) return false;
     try {
       const key = "proftools_auto_reloaded_v";
       if (sessionStorage.getItem(key) === sv) return false;
@@ -980,7 +1021,10 @@
   async function refreshAllData() {
     const ok = await loadMe();
     if (!ok) return;
-    await Promise.all([loadTasks(), loadCalendar(), loadLatestMeetingOnly(), loadTeam(), loadTopics(), loadProtocolContext()]);
+    await loadTasks();
+    await Promise.allSettled([loadCalendar(), loadLatestMeetingOnly()]);
+    await Promise.allSettled([loadTeam(), loadTopics()]);
+    await Promise.allSettled([loadProtocolContext()]);
   }
 
   // --- Event Listeners ---
@@ -2104,7 +2148,51 @@
       hideFatal();
       await refreshAllData();
     } catch (err) {
-      showFatal("Не удалось подключиться к серверу", err.message);
+      const rawMsg = String(err?.message || "");
+      const isNetErr =
+        Boolean(err?.isNetworkError) ||
+        err instanceof TypeError ||
+        /Load failed|Failed to fetch|AbortError|NetworkError/i.test(rawMsg);
+
+      if (isNetErr) {
+        let host = state.apiBase;
+        try {
+          host = new URL(state.apiBase).host;
+        } catch (_) {}
+
+        let healthOk = false;
+        let healthErrText = "";
+        const hc = new AbortController();
+        const ht = setTimeout(() => hc.abort(), 6000);
+        try {
+          const hr = await fetch(`${state.apiBase}/api/health`, {
+            cache: "no-store",
+            signal: hc.signal,
+          });
+          healthOk = hr.ok;
+          if (!hr.ok) healthErrText = `HTTP ${hr.status}`;
+        } catch (he) {
+          healthErrText = he?.name === "AbortError" ? "таймаут" : (he?.message || "нет соединения");
+        } finally {
+          clearTimeout(ht);
+        }
+
+        if (!healthOk) {
+          showFatal(
+            "Нет доступа к серверу API",
+            `Не удалось подключиться к ${host} (${healthErrText}). На сотовой связи мобильный оператор может ограничивать доступ к туннелю CloudPub. Попробуйте Wi-Fi, VPN или нажмите «Повторить».`
+          );
+          return;
+        }
+
+        showFatal(
+          "Не удалось загрузить профиль",
+          `API (${host}) доступен, но не прошёл запрос /api/me: ${rawMsg}`
+        );
+        return;
+      }
+
+      showFatal("Не удалось подключиться к серверу", rawMsg);
     }
   }
 

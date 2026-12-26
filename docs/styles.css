@@ -546,9 +546,10 @@ html, body {
 .task-actions .btn { flex: 1; }
 
 /* Forms */
-.form-stack { display: flex; flex-direction: column; gap: 12px; }
-.form-group { display: flex; flex-direction: column; gap: 5px; }
-.form-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.form-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.form-group { display: flex; flex-direction: column; gap: 5px; min-width: 0; max-width: 100%; }
+.form-row-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; min-width: 0; }
+.form-row-2 > * { min-width: 0; max-width: 100%; }
 .label-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 
 .form-label {
@@ -559,7 +560,11 @@ html, body {
 }
 
 .form-input {
+  display: block;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 10px 12px;
   border-radius: 12px;
   border: 1px solid var(--border);
@@ -579,6 +584,42 @@ html, body {
 .form-input:focus {
   border-color: var(--brand-green);
   box-shadow: 0 0 0 2px rgba(2, 237, 109, 0.18);
+}
+
+input[type="date"].form-input,
+input[type="datetime-local"].form-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  line-height: 22px;
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-align: left;
+  color-scheme: dark;
+}
+
+:root:not([data-theme="dark"]) input[type="date"].form-input,
+:root:not([data-theme="dark"]) input[type="datetime-local"].form-input {
+  color-scheme: light;
+}
+
+input[type="date"].form-input::-webkit-date-and-time-value,
+input[type="datetime-local"].form-input::-webkit-date-and-time-value {
+  text-align: left;
+  margin: 0;
+  min-height: 1.25em;
+}
+
+input[type="date"].form-input::-webkit-calendar-picker-indicator,
+input[type="datetime-local"].form-input::-webkit-calendar-picker-indicator {
+  margin: 0;
+  padding: 0;
+  opacity: 0.78;
 }
 
 .file-input { padding: 8px; font-size: 13px; }
@@ -829,6 +870,7 @@ code {
   max-width: 680px;
   max-height: 90dvh;
   overflow-y: auto;
+  overflow-x: hidden;
   background: var(--card-solid);
   border-radius: 22px 22px 0 0;
   border-top: 2.5px solid var(--brand-green);
@@ -990,7 +1032,7 @@ code {
 
 @media (max-width: 420px) {
   .form-row-2 {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

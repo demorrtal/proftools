@@ -91,38 +91,33 @@
     $(id)?.classList.remove("open");
   }
 
-  async function resolveApiBase() {
-    const params = new URLSearchParams(window.location.search);
-    const paramApi = (params.get("api") || "").trim().replace(/\/+$/, "");
-    if (paramApi) {
-      try {
-        localStorage.setItem("proftools_api_base", paramApi);
-      } catch (_) {}
-      return paramApi;
-    }
+  const DEFAULT_API_BASE = "https://d5d5hp8ko5n91bejmu6l.c9rejyzt.apigw.yandexcloud.net";
 
+  async function resolveApiBase() {
     // Если открыто напрямую с бэкенда (не github.io), API на том же origin
     if (!window.location.hostname.endsWith("github.io")) {
       return window.location.origin.replace(/\/+$/, "");
     }
 
-    // Пробуем config.json рядом с index.html
+    // Сначала читаем config.json рядом с index.html, чтобы старый ?api= из кнопок бота не перебивал актуальный шлюз
     try {
       const resp = await fetch(`./config.json?t=${Date.now()}`, { cache: "no-store" });
       if (resp.ok) {
         const cfg = await resp.json();
         const cfgUrl = (cfg.apiBaseUrl || "").trim().replace(/\/+$/, "");
-        if (cfgUrl) return cfgUrl;
+        if (cfgUrl) {
+          try {
+            localStorage.setItem("proftools_api_base", cfgUrl);
+          } catch (_) {}
+          return cfgUrl;
+        }
       }
     } catch (_) {}
 
-    // Запасной вариант — сохранённый в localStorage
     try {
-      const saved = (localStorage.getItem("proftools_api_base") || "").trim().replace(/\/+$/, "");
-      if (saved) return saved;
+      localStorage.setItem("proftools_api_base", DEFAULT_API_BASE);
     } catch (_) {}
-
-    return "";
+    return DEFAULT_API_BASE;
   }
 
   async function apiRequest(path, options = {}) {
@@ -2180,7 +2175,7 @@
         if (!healthOk) {
           showFatal(
             "Нет доступа к серверу API",
-            `Не удалось подключиться к ${host} (${healthErrText}). На сотовой связи мобильный оператор может ограничивать доступ к туннелю CloudPub. Попробуйте Wi-Fi, VPN или нажмите «Повторить».`
+            `Не удалось подключиться к ${host} (${healthErrText}). Проверьте подключение к интернету или нажмите «Повторить».`
           );
           return;
         }
